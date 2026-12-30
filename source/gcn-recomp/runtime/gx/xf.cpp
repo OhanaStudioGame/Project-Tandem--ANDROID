@@ -76,7 +76,7 @@ void set_frame_skip(bool enabled) { g_frame_skip.store(enabled, std::memory_orde
 unsigned take_skipped_frames() { return g_skipped_frames.exchange(0, std::memory_order_relaxed); }
 
 static bool replaces(const Batch& older, const Batch& newer) {
-    constexpr uint64_t kRace = 2;
+    constexpr uint64_t kRace = 1;
     const auto whole = [](const Batch& batch) {
         return !batch.control && !batch.suppress_present && (batch.user_state & kRace) && !batch.cmds.empty() &&
                batch.cmds.back().type == CmdType::EfbCopy && batch.cmds.back().copy.to_xfb && batch.cmds.back().copy.clear;

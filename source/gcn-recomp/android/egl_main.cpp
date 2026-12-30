@@ -267,6 +267,12 @@ struct FrameStats {
                     performance::scene.load(), wait_sum / count, render_sum / count, hud_sum / count, swap_sum / count,
                     gpu_timer.samples ? gpu_timer.sum / gpu_timer.samples : -1.0, gpu_timer.worst, gpu_timer.samples,
                     draws / count, copies / count, bytes / count / 1024);
+            char note[240];
+            snprintf(note, sizeof(note), "picture size=%dx%d scene=%u shown=%.1f fps slow=%u render=%.1f swap=%.1f gpu=%.1f max=%.1f ms draws=%zu copies=%zu",
+                     surface_width, surface_height, performance::scene.load(), interval_sum > 0 ? intervals * 1000.0 / interval_sum : 0.0, slow,
+                     render_sum / count, swap_sum / count, gpu_timer.samples ? gpu_timer.sum / gpu_timer.samples : -1.0, gpu_timer.worst,
+                     draws / count, copies / count);
+            lan_link_note(note);
             gpu_timer.reset();
             *this = {};
             last = swapped;

@@ -4302,7 +4302,7 @@ static bool execute_batch(Batch& b, bool do_present, const std::vector<uint8_t>*
     if (g_frametime)
         fprintf(stderr, "[rt] f%u render %6.2fms (tex %5.2f vbo %5.2f copies %5.2f)  applies %4u  programs %zu\n",
                 g_render_frame, ms_since(t_start), ms_tex, ms_vbo, ms_copy, n_apply, g_programs.size());
-    if (const double total = ms_since(t_start); total > 12.0)
+    if (const double total = ms_since(t_start); total > 12.0 && (ms_tex > 2.0 || g_build_ms > 2.0 || total > 25.0))
         fprintf(stderr, "[slow-frame] f%u %.1f ms: textures %zu in %.1f ms, new effects %u in %.1f ms\n",
                 g_render_frame, total, b.new_textures.size(), ms_tex, g_build_count, g_build_ms);
     g_build_count = 0;

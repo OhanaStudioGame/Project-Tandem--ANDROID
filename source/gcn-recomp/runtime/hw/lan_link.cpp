@@ -7,6 +7,7 @@ uint32_t lan_link_receive(uint8_t*, uint32_t) { return 0; }
 unsigned lan_link_peers() { return 0; }
 void lan_link_cast(const uint8_t*, uint32_t) {}
 uint32_t lan_link_take(uint8_t*, uint32_t, std::string&) { return 0; }
+void lan_link_note(const std::string&) {}
 std::string lan_link_state() { return "-1"; }
 #else
 
@@ -39,10 +40,10 @@ std::string lan_link_state() { return "-1"; }
 
 namespace {
 using Clock = std::chrono::steady_clock;
-constexpr uint8_t kMagic[4] = {'O', 'T', 'L', '4'};
-constexpr uint8_t kHello = 1, kFrame = 2, kReply = 3, kAcknowledge = 4, kCast = 5;
+constexpr uint8_t kMagic[4] = {'O', 'T', 'L', '5'};
+constexpr uint8_t kHello = 1, kFrame = 2, kReply = 3, kAcknowledge = 4, kCast = 5, kNote = 6;
 constexpr uint16_t kPort = 47653;
-constexpr size_t kHeader = 19, kLargest = 1518, kQueue = 256, kWaiting = 128, kLongestName = 24;
+constexpr size_t kHeader = 19, kLargest = 1518, kQueue = 256, kWaiting = 128, kLongestName = 24, kLongestNote = 600;
 constexpr auto kExpiry = std::chrono::seconds(12), kSweep = std::chrono::seconds(3), kSweeping = std::chrono::seconds(60);
 constexpr auto kGiveUp = std::chrono::milliseconds(1500);
 constexpr int64_t kShortestRetry = 6000, kLongestRetry = 60000;
@@ -340,6 +341,12 @@ void accept_packet(const uint8_t* packet, size_t length, const Place& from) {
             if (messages.size() >= kQueue) messages.pop_front();
             messages.push_back({peer->name, std::vector<uint8_t>(packet + kHeader, packet + length)});
         }
+        if (kind == kNote && length > kHeader) {
+            std::string text;
+            for (size_t i = kHeader; i < std::min(length, kHeader + kLongestNote); ++i)
+                text += packet[i] >= 32 && packet[i] < 127 ? char(packet[i]) : ' ';
+            fprintf(stderr, "[lan] report from %s: %s\n", peer->name.empty() ? describe(from).c_str() : peer->name.c_str(), text.c_str());
+        }
         if (kind == kAcknowledge) acknowledge(*peer, sequence, now);
         if (kind == kFrame && length > kHeader + 14 && frames.size() < kQueue) {
             send_packet(kAcknowledge, sequence, nullptr, 0, from);
@@ -509,6 +516,13 @@ void lan_link_cast(const uint8_t* data, uint32_t length) {
     if (length > kLargest) return;
     std::lock_guard<std::mutex> lock(mutex);
     for (const Peer& peer : peers) send_packet(kCast, 0, data, length, peer.place);
+}
+
+void lan_link_note(const std::string& text) {
+    if (text.empty()) return;
+    const size_t length = std::min(text.size(), kLongestNote);
+    std::lock_guard<std::mutex> lock(mutex);
+    for (const Peer& peer : peers) send_packet(kNote, 0, reinterpret_cast<const uint8_t*>(text.data()), length, peer.place);
 }
 
 uint32_t lan_link_take(uint8_t* data, uint32_t capacity, std::string& sender) {

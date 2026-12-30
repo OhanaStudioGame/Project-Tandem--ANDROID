@@ -18,6 +18,7 @@ constexpr uint32_t kManagerPointer = 0x803D5C58;
 constexpr uint32_t kState = 0x96C, kFrame = 0x970, kStarted = 0x972, kSleeping = 0x973, kWaiting = 0x975;
 constexpr uint32_t kOwnSlot = 0xC58, kRing = 0xCFC, kOwnInputs = 0xD1C, kConsoles = 0x12E8, kLinkId = 0x12E9, kPrevious = 0x14;
 constexpr uint32_t kReady = 0xC, kPlaying = 0xD, kRestarting = 0x11;
+constexpr uint32_t kPlayInfo = 0x803D0A60, kScreensChoice = 7;
 constexpr uint16_t kGamePort = 0x6790;
 constexpr uint8_t kInputPacket = 3, kSleepPacket = 4, kRestartPacket = 5;
 constexpr int kMost = 8, kStored = 64, kSent = 6, kConsoleEntries = 3;
@@ -270,6 +271,7 @@ void poll() {
         stop();
         return;
     }
+    if (mem_r8(kPlayInfo + kScreensChoice)) mem_w8(kPlayInfo + kScreensChoice, 0);
     const uint32_t state = mem_r32(manager + kState);
     if (state < kReady || state > kRestarting + 1) {
         stop();

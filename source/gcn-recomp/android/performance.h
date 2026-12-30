@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "gx/gl.h"
+#include "hw/bba.h"
 
 namespace performance {
 
@@ -231,8 +232,9 @@ inline void report() {
         return acquire ? acquire() : nullptr;
     }();
     static auto heat = reinterpret_cast<int (*)(void*)>(dlsym(RTLD_DEFAULT, "AThermal_getCurrentThermalStatus"));
-    fprintf(stderr, "[perf-cpu] scene=%u heat=%d%s | MHz%s%s\n", scene.load(), thermal && heat ? heat(thermal) : -1,
-            text.c_str(), clocks.c_str(), balancer.summary().c_str());
+    const int warmth = thermal && heat ? heat(thermal) : -1;
+    fprintf(stderr, "[perf-cpu] scene=%u heat=%d%s | MHz%s%s\n", scene.load(), warmth, text.c_str(), clocks.c_str(), balancer.summary().c_str());
+    lan_link_note("cpu scene=" + std::to_string(scene.load()) + " heat=" + std::to_string(warmth) + " big=" + std::to_string(big_count) + text + " | MHz" + clocks);
 }
 
 inline void start() {
