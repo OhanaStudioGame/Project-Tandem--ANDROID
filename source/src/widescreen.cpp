@@ -3,6 +3,7 @@
 // proportions when the scanout is widened.
 #include "widescreen.h"
 #include "race.h"
+#include "unlock.h"
 #include "display_config.h"
 #include "gx/render_gl.h"
 extern "C" {
@@ -22,7 +23,10 @@ uint64_t state(const mkdd::Race& race) {
     return (race.exists?1u:0u) | (race.exists && race.screens==1 && race.phase<mkdd::kEnding && race.mode<=mkdd::kEscapeBattle && !race.paused && !mkdd_online_pause_open() && !race.demo?2u:0u) |
         (display_widescreen()?4u:0u) | (mkdd_online_menu_wide()?8u:0u);
 }
-uint64_t frame_state() {return state(mkdd::race_read());}
+uint64_t frame_state() {
+    mkdd::unlock_frame();
+    return state(mkdd::race_read());
+}
 void frame(const gx::Batch& batch, const std::vector<uint8_t>&) {
     hud_started = false;
     const bool wide = (batch.user_state&5u)==5u;

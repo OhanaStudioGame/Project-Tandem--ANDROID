@@ -61,6 +61,7 @@ public final class LauncherActivity extends Activity {
     private TextView restore;
     private TextView fill;
     private TextView sharpness;
+    private TextView unlock;
     private ImageView scene;
     private Bitmap wallpaper;
     private int wallpaperRequest;
@@ -187,6 +188,12 @@ public final class LauncherActivity extends Activity {
         });
         panel.addView(sharpness, row(8));
         showSharpness();
+        unlock = tool("", view -> {
+            preferences().edit().putBoolean("unlock_all", !preferences().getBoolean("unlock_all", false)).commit();
+            showUnlock();
+        });
+        panel.addView(unlock, row(8));
+        showUnlock();
         panel.addView(tool(text("Touch buttons", "Boutons tactiles"),
                 view -> startActivity(new Intent(this, ControlsActivity.class))), row(8));
 
@@ -255,6 +262,12 @@ public final class LauncherActivity extends Activity {
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
         params.setMarginStart(dp(start));
         return params;
+    }
+
+    private void showUnlock() {
+        boolean on = preferences().getBoolean("unlock_all", false);
+        unlock.setText(text("Unlock everything: ", "Tout débloquer : ") + (on ? text("yes", "oui") : text("no", "non")));
+        unlock.setTextColor(on ? MINT : Color.WHITE);
     }
 
     private void showSharpness() {
