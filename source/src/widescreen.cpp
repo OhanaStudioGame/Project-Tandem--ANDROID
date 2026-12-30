@@ -4,6 +4,7 @@
 #include "widescreen.h"
 #include "race.h"
 #include "unlock.h"
+#include "cheats.h"
 #include "display_config.h"
 #include "gx/render_gl.h"
 extern "C" {
@@ -25,7 +26,9 @@ uint64_t state(const mkdd::Race& race) {
 }
 uint64_t frame_state() {
     mkdd::unlock_frame();
-    return state(mkdd::race_read());
+    const mkdd::Race race = mkdd::race_read();
+    mkdd::cheats_frame(race);
+    return state(race);
 }
 void frame(const gx::Batch& batch, const std::vector<uint8_t>&) {
     hud_started = false;

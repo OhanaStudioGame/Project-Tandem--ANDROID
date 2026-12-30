@@ -46,6 +46,12 @@ public class TandemActivity extends NativeActivity {
                     String.valueOf(getSharedPreferences("tandem", MODE_PRIVATE).getInt("picture_scale", 1) + 1), true);
             android.system.Os.setenv("OHANA_UNLOCK",
                     getSharedPreferences("tandem", MODE_PRIVATE).getBoolean("unlock_all", false) ? "1" : "0", true);
+            android.system.Os.setenv("OHANA_ITEM",
+                    String.valueOf(getSharedPreferences("tandem", MODE_PRIVATE).getInt("cheat_item", -1)), true);
+            android.system.Os.setenv("OHANA_ENDLESS",
+                    getSharedPreferences("tandem", MODE_PRIVATE).getBoolean("cheat_endless", false) ? "1" : "0", true);
+            android.system.Os.setenv("OHANA_SPEED",
+                    String.valueOf(getSharedPreferences("tandem", MODE_PRIVATE).getInt("cheat_speed", 100)), true);
             java.io.File textures = new java.io.File(getFilesDir(), "hd-textures");
             boolean hd = textures.isDirectory() && getSharedPreferences("tandem", MODE_PRIVATE).getBoolean("hd_textures", true);
             android.system.Os.setenv("MKDD_HD_DIR", textures.getPath(), true);
