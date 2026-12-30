@@ -9,6 +9,7 @@
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_PNG
 #include "stb_image.h"
+#include "hd_textures.h"
 #include <filesystem>
 #include "../runtime.h"
 #include "render.h"
@@ -349,6 +350,8 @@ static void collect_texture_garbage() {
 }
 struct GlTex { GLuint tex; uint32_t w, h, levels; bool efb; bool grab; bool depth; uint32_t last_used; uint64_t hash;
     std::shared_ptr<const GLuint> owner;
+    uint32_t hd_shift = 0;
+    size_t hd_bytes = 0;
 };
 static std::unordered_map<uint32_t, GlTex> g_textures;
 // Frames counted here rather than reusing the GX frame counter, so eviction works the
@@ -1169,39 +1172,99 @@ uint64_t render_texture_hash(uint32_t id) {
 
 
 
-// Opt-in Dolphin texture lookup; never use sequential texture IDs.
-static bool mkdd_hd_load(const std::string& name, std::vector<uint8_t>& pixels,
-                         uint32_t& w, uint32_t& h) {
-    if (name.empty()) return false;
-    static const char* root=std::getenv("MKDD_HD_DIR");
-    if (!root || !*root) return false;
-    static std::unordered_map<std::string,std::string> index;
-    static bool scanned=false;
-    if (!scanned) {
-        scanned=true;
-        std::error_code ec;
-        for (std::filesystem::recursive_directory_iterator it(root,std::filesystem::directory_options::skip_permission_denied,ec),last;
-             !ec && it!=last;it.increment(ec)) {
-            if (!it->is_regular_file(ec) || it->path().extension()!=".png") continue;
-            std::string key=it->path().stem().string();
-            if (key.find("_mip")!=std::string::npos) continue;
-            if (key.size()>4 && key.compare(key.size()-4,4,"_arb")==0) key.resize(key.size()-4);
-            index.emplace(key,it->path().string());
-        }
-        std::fprintf(stderr,"[MKDD-HD] Indexadas %zu texturas HD\\n",index.size());
-    }
-    auto found=index.find(name);
-    if (found==index.end()) return false;
-    int x=0,y=0,c=0;
-    unsigned char* data=stbi_load(found->second.c_str(),&x,&y,&c,4);
+static bool has_gl_extension(const char* name) {
+    GLint count = 0;
+    glGetIntegerv(GL_NUM_EXTENSIONS, &count);
+    for (GLint i = 0; i < count; i++)
+        if (!strcmp((const char*)glGetStringi(GL_EXTENSIONS, i), name)) return true;
+    return false;
+}
+
+static bool decode_hd_png(const std::string& path, hd::Image& image) {
+    int w = 0, h = 0, channels = 0;
+    unsigned char* data = stbi_load(path.c_str(), &w, &h, &channels, 4);
     if (!data) return false;
-    bool ok=x>0 && y>0 && x<=8192 && y<=8192 && uint64_t(x)*y*4<=268435456 &&
-            x>=1 && y>=1;
-    if (ok) {w=x;h=y;pixels.assign(data,data+size_t(x)*y*4);}
+    const bool ok = w > 0 && h > 0 && w <= int(hd::kMaxSide) && h <= int(hd::kMaxSide);
+    if (ok) image.levels.push_back({uint32_t(w), uint32_t(h), std::vector<uint8_t>(data, data + size_t(w) * h * 4)});
     stbi_image_free(data);
     return ok;
 }
 
+static hd::Pack* hd_pack() {
+    static hd::Pack* pack = []() -> hd::Pack* {
+        const char* root = getenv("MKDD_HD_DIR");
+        const char* on = getenv("MKDD_DOLPHIN_HD");
+        if (!root || !*root || !on || strcmp(on, "1")) return nullptr;
+        hd::Support support;
+        support.s3tc = has_gl_extension("GL_EXT_texture_compression_s3tc") ||
+                       (has_gl_extension("GL_EXT_texture_compression_dxt1") && has_gl_extension("GL_ANGLE_texture_compression_dxt3") &&
+                        has_gl_extension("GL_ANGLE_texture_compression_dxt5"));
+        support.bc7 = has_gl_extension("GL_EXT_texture_compression_bptc") || has_gl_extension("GL_ARB_texture_compression_bptc");
+        auto* result = new hd::Pack;
+        result->start(root, support, decode_hd_png);
+        return result;
+    }();
+    return pack;
+}
+
+struct HdWanted { uint32_t id, w, h; std::string name; bool mips; };
+static std::vector<HdWanted> g_hd_wanted;
+
+static size_t replace_with_hd(GlTex& g, const hd::Image& image) {
+    static constexpr size_t kGpuBytes = size_t(700) << 20;
+    size_t used = 0, first = 0, size = image.bytes;
+    for (const auto& entry : g_textures) used += entry.second.hd_bytes;
+    while (used + size > kGpuBytes && first + 1 < image.levels.size() && image.levels[first + 1].w >= g.w)
+        size -= image.levels[first++].data.size();
+    static constexpr GLenum formats[] = {GL_RGBA8, 0x83F1, 0x83F2, 0x83F3, 0x8E8C};
+    GLuint name = 0;
+    glGenTextures(1, &name);
+    auto owner = own_texture(name);
+    glBindTexture(GL_TEXTURE_2D, name);
+    const GLenum format = formats[int(image.format)];
+    for (size_t i = 0; first + i < image.levels.size(); ++i) {
+        const hd::Level& level = image.levels[first + i];
+        if (image.format == hd::Format::Rgba)
+            glTexImage2D(GL_TEXTURE_2D, GLint(i), GL_RGBA8, GLsizei(level.w), GLsizei(level.h), 0, GL_RGBA, GL_UNSIGNED_BYTE, level.data.data());
+        else
+            glCompressedTexImage2D(GL_TEXTURE_2D, GLint(i), format, GLsizei(level.w), GLsizei(level.h), 0, GLsizei(level.data.size()), level.data.data());
+    }
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, GLint(image.levels.size() - first) - 1);
+    uint32_t shift = 0;
+    while (shift < 7 && (uint64_t(g.w) << shift) < image.levels[first].w) ++shift;
+    g.tex = name;
+    g.owner = std::move(owner);
+    g.levels = uint32_t(image.levels.size() - first);
+    g.hd_shift = shift + 1;
+    g.hd_bytes = size;
+    return size;
+}
+
+static void hd_step() {
+    hd::Pack* pack = hd_pack();
+    if (!pack) return;
+    if (pack->available()) {
+        for (const HdWanted& wanted : g_hd_wanted)
+            if (g_textures.count(wanted.id)) pack->request(wanted.id, wanted.name, wanted.w, wanted.h, wanted.mips);
+        g_hd_wanted.clear();
+    }
+    size_t sent = 0;
+    uint32_t id = 0;
+    std::shared_ptr<const hd::Image> image;
+    while (sent < (3u << 20) && pack->take(id, image)) {
+        auto it = g_textures.find(id);
+        if (it == g_textures.end() || it->second.efb) continue;
+        sent += replace_with_hd(it->second, *image);
+        ++pack->applied;
+    }
+    if (sent) gl_state_invalidate();
+    static uint32_t reported = 0;
+    if (g_render_frame - reported >= 600) {
+        reported = g_render_frame;
+        fprintf(stderr, "[hd] in pack=%u not in pack=%u applied=%u waiting=%zu\n", pack->matched.load(), pack->missing.load(),
+                pack->applied.load(), pack->waiting());
+    }
+}
 
 static void upload_texture(const TexData& t) {
     GlTex g{};
@@ -1210,31 +1273,8 @@ static void upload_texture(const TexData& t) {
     glBindTexture(GL_TEXTURE_2D, g.tex);
     g.w = t.width; g.h = t.height;
     g.hash = t.hash;
-    // MKDD_HD_UPLOAD_BEGIN
-    std::vector<uint8_t> hd_pixels;
-    uint32_t hd_w = 0, hd_h = 0;
-    bool hd_loaded = mkdd_hd_load(t.dolphin_name, hd_pixels, hd_w, hd_h) &&
-                     hd_w >= t.width && hd_h >= t.height &&
-                     hd_w % t.width == 0 && hd_h % t.height == 0;
-
-    uint32_t w = hd_loaded ? hd_w : t.width;
-    uint32_t h = hd_loaded ? hd_h : t.height;
-
-    if (hd_loaded) {
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8,
-                     (GLsizei)w, (GLsizei)h, 0,
-                     GL_RGBA, GL_UNSIGNED_BYTE, hd_pixels.data());
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
-        g.w = w;
-        g.h = h;
-        g.levels = 1;
-        g.last_used = g_render_frame;
-        g_textures[t.id] = g;
-        std::fprintf(stderr, "[MKDD-HD] Textura %u aplicada: %ux%u\\n",
-                     t.id, w, h);
-        return;
-    }
-    // MKDD_HD_UPLOAD_END
+    uint32_t w = t.width, h = t.height;
+    if (!t.dolphin_name.empty() && hd_pack()) g_hd_wanted.push_back({t.id, w, h, t.dolphin_name, t.levels.size() > 1});
 
     if (!t.intensity.empty()) {
         glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, w, h, 0, GL_RED, GL_UNSIGNED_BYTE, t.intensity.data());
@@ -1289,10 +1329,13 @@ static float anisotropy_limit() {
     }();
     return std::min(limit, float(g_anisotropy));
 }
-static GLuint get_sampler(uint32_t mode0, uint32_t mode1, uint32_t levels) {
+static GLuint get_sampler(uint32_t mode0, uint32_t mode1, uint32_t levels, uint32_t hd_shift = 0) {
     uint32_t key = (mode0 & 0x3FFFFF) ^ (mode1 << 22) ^ (levels << 30);
-    auto it = g_samplers.find(key);
-    if (it != g_samplers.end()) return it->second;
+    static std::unordered_map<uint64_t, GLuint> hd_samplers;
+    const uint64_t hd_key = uint64_t(mode0 & 0x3FFFFF) | uint64_t(mode1 & 0xFFFF) << 22 | uint64_t(levels > 1) << 38 | uint64_t(hd_shift) << 39;
+    if (hd_shift) {
+        if (auto found = hd_samplers.find(hd_key); found != hd_samplers.end()) return found->second;
+    } else if (auto it = g_samplers.find(key); it != g_samplers.end()) return it->second;
     GLuint s;
     glGenSamplers(1, &s);
     static const GLenum wrap[4] = {GL_CLAMP_TO_EDGE, GL_REPEAT, GL_MIRRORED_REPEAT, GL_REPEAT};
@@ -1307,14 +1350,17 @@ static GLuint get_sampler(uint32_t mode0, uint32_t mode1, uint32_t levels) {
     if (!mip || levels <= 1) mf = min_lin ? GL_LINEAR : GL_NEAREST;
     else if (mip == 1) mf = min_lin ? GL_LINEAR_MIPMAP_NEAREST : GL_NEAREST_MIPMAP_NEAREST;
     else mf = min_lin ? GL_LINEAR_MIPMAP_LINEAR : GL_NEAREST_MIPMAP_LINEAR;
+    if (hd_shift && !mip && min_lin && levels > 1) mf = GL_LINEAR_MIPMAP_LINEAR;
     glSamplerParameteri(s, GL_TEXTURE_MIN_FILTER, mf);
     int8_t bias = (int8_t)((mode0 >> 9) & 0xFF);
-    set_lod_bias(s, bias / 32.0f);
-    glSamplerParameterf(s, GL_TEXTURE_MIN_LOD, (mode1 & 0xFF) / 16.0f);
-    glSamplerParameterf(s, GL_TEXTURE_MAX_LOD, ((mode1 >> 8) & 0xFF) / 16.0f);
+    const float extra = hd_shift ? float(hd_shift - 1) : 0.0f, low = (mode1 & 0xFF) / 16.0f, high = ((mode1 >> 8) & 0xFF) / 16.0f;
+    set_lod_bias(s, hd_shift && !mip ? 0.0f : bias / 32.0f);
+    glSamplerParameterf(s, GL_TEXTURE_MIN_LOD, low > 0.0f && mip ? low + extra : hd_shift && !mip ? 0.0f : low);
+    glSamplerParameterf(s, GL_TEXTURE_MAX_LOD, hd_shift && !mip ? 16.0f : high + extra);
     if (mip && levels > 1 && min_lin && mag_lin && g_anisotropy > 1 && anisotropy_limit() > 1.0f)
         glSamplerParameterf(s, 0x84FE, anisotropy_limit());
-    g_samplers[key] = s;
+    if (hd_shift) hd_samplers[hd_key] = s;
+    else g_samplers[key] = s;
     return s;
 }
 
@@ -2166,7 +2212,7 @@ static void apply_state(const PixelState& st, int prim) {
                 tsz[m * 2] = (float)((img0 & 0x3FF) + 1);
                 tsz[m * 2 + 1] = (float)(((img0 >> 10) & 0x3FF) + 1);
                 const uint32_t mode0 = gt->depth ? bp[base] & ~0xF0u : bp[base];  // see GlTex::depth
-                sampler = get_sampler(mode0, bp[base + 4], gt->efb ? 1 : gt->levels);
+                sampler = get_sampler(mode0, bp[base + 4], gt->efb ? 1 : gt->levels, gt->hd_shift);
                 if (gt->depth) texsnap |= 1u << m;
             } else {
                 id = 0;
@@ -3893,6 +3939,7 @@ static bool execute_batch(Batch& b, bool do_present, const std::vector<uint8_t>*
     if (!again) {
         if(!g_interpolating) {g_render_frame++;evict_textures(b);}
         for (auto& t : b.new_textures) upload_texture(*t);
+        hd_step();
         ms_tex = ms_since(t_start);
         // A set the GPU has finished with; see g_vaos. The eye passes after this draw from
         // the same one, so a batch is still uploaded once however many views it is drawn

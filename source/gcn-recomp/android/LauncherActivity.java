@@ -1,6 +1,7 @@
 package com.ethannicholas.mkdd;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
@@ -23,6 +24,7 @@ import android.widget.Space;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
+import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import android.view.Gravity;
 import android.view.View;
@@ -39,13 +41,18 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.Locale;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 public final class LauncherActivity extends Activity {
     private static final int PICK_GAME = 1;
     private static final int PICK_ISO = 2;
     private static final int SAVE_LOG = 3;
     private static final int PICK_BACKGROUND = 4;
+    private static final int PICK_PACK_ZIP = 5;
+    private static final int PICK_PACK_FOLDER = 6;
     private static final int BACKGROUND_SIDE = 3200;
     private static final String DISC = "GM4P01";
 
@@ -60,6 +67,10 @@ public final class LauncherActivity extends Activity {
     private Setting sharpness;
     private Setting fill;
     private Setting unlock;
+    private Setting textures;
+    private static boolean importing;
+    private static int imported;
+    private static int packSize = -1;
     private Setting background;
     private Setting restore;
     private Setting log;
@@ -294,6 +305,7 @@ public final class LauncherActivity extends Activity {
             preferences().edit().putBoolean("unlock_all", !preferences().getBoolean("unlock_all", false)).commit();
             showSettings();
         });
+        textures = new Setting(text("HD textures", "Textures HD"), view -> choosePack());
         Setting buttons = new Setting(text("Touch buttons", "Boutons tactiles"),
                 view -> startActivity(new Intent(this, ControlsActivity.class)));
         buttons.value.setText(text("Position, size and style", "Position, taille et style"));
@@ -302,7 +314,7 @@ public final class LauncherActivity extends Activity {
         restore.value.setText(text("Bring it back", "Le remettre"));
         log = new Setting(text("Log", "Journal"), view -> saveLog());
         log.value.setText(text("Save the last game's log", "Enregistrer celui de la dernière partie"));
-        Setting[][] pairs = {{sharpness, fill}, {unlock, buttons}, {background, restore}, {log}};
+        Setting[][] pairs = {{sharpness, fill}, {textures, buttons}, {unlock, log}, {background, restore}};
         for (Setting[] pair : pairs) {
             if (!wide) {
                 for (Setting setting : pair) panel.addView(setting.view, row(10));
@@ -343,9 +355,154 @@ public final class LauncherActivity extends Activity {
         sharpness.value.setText(scales[preferences().getInt("picture_scale", 1)]);
         String[] fills = {text("Blurred sides", "Côtés floutés"), text("Stretched", "Image étirée"), text("Black bars", "Bandes noires")};
         fill.value.setText(fills[preferences().getInt("menu_fill", 0)]);
+        showPack();
         boolean on = preferences().getBoolean("unlock_all", false);
         unlock.value.setText(on ? text("Yes", "Oui") : text("No", "Non"));
         unlock.value.setTextColor(on ? MINT : GOLD);
+    }
+
+    private File packFolder() {
+        return new File(getFilesDir(), "hd-textures");
+    }
+
+    private void showPack() {
+        if (!settings || textures == null) return;
+        if (!importing && packSize < 0) {
+            textures.value.setText("\u2026");
+            new Thread(() -> {
+                String[] files = packFolder().list();
+                runOnUiThread(() -> {
+                    packSize = files == null ? 0 : files.length;
+                    showPack();
+                });
+            }).start();
+            return;
+        }
+        boolean on = preferences().getBoolean("hd_textures", true);
+        textures.value.setTextColor(!importing && packSize > 0 && on ? MINT : GOLD);
+        if (importing) textures.value.setText(text("Importing: ", "Import en cours : ") + imported);
+        else if (packSize == 0) textures.value.setText(text("No pack", "Aucun pack"));
+        else textures.value.setText((on ? text("On", "Activées") : text("Off", "Désactivées")) + " (" + packSize + ")");
+    }
+
+    private void choosePack() {
+        if (importing || packSize < 0) return;
+        boolean on = preferences().getBoolean("hd_textures", true);
+        String zip = text("Import a .zip file", "Importer un fichier .zip");
+        String folder = text("Import a folder", "Importer un dossier");
+        String[] choices = packSize == 0 ? new String[] {zip, folder}
+                : new String[] {zip, folder, on ? text("Turn off", "Désactiver") : text("Turn on", "Activer"), text("Delete the pack", "Supprimer le pack")};
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(text("HD textures", "Textures HD"))
+                .setItems(choices, (dialog, choice) -> {
+                    if (choice == 0) pick(PICK_PACK_ZIP);
+                    else if (choice == 1) startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PICK_PACK_FOLDER);
+                    else if (choice == 2) {
+                        preferences().edit().putBoolean("hd_textures", !on).commit();
+                        showPack();
+                    } else deletePack();
+                })
+                .setNegativeButton(text("Cancel", "Annuler"), null).show();
+    }
+
+    private static void deleteFolder(File folder) {
+        File[] files = folder.listFiles();
+        if (files != null) for (File file : files) deleteFolder(file);
+        folder.delete();
+    }
+
+    private void deletePack() {
+        packSize = -1;
+        textures.value.setText("\u2026");
+        new Thread(() -> {
+            deleteFolder(packFolder());
+            runOnUiThread(this::showPack);
+        }).start();
+    }
+
+    private static String textureName(String path) {
+        String name = path.substring(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1).toLowerCase(Locale.ROOT);
+        return name.matches("tex1_[a-z0-9_$]+\\.(png|dds)") && !name.contains("_mip") ? name : null;
+    }
+
+    private void saveTexture(InputStream input, File folder, String name) throws IOException {
+        File target = new File(folder, name);
+        if (target.exists()) return;
+        if (folder.getUsableSpace() < 300L << 20)
+            throw new IOException(text("not enough free space", "plus assez de place sur le téléphone"));
+        try (FileOutputStream output = new FileOutputStream(target)) {
+            copy(input, output);
+        }
+        imported++;
+        if (imported % 25 == 0) runOnUiThread(this::showPack);
+    }
+
+    private void importFolder(Uri tree, File folder) throws IOException {
+        ArrayDeque<String> pending = new ArrayDeque<>();
+        pending.add(DocumentsContract.getTreeDocumentId(tree));
+        String[] columns = {DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE};
+        while (!pending.isEmpty()) {
+            Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, pending.poll());
+            try (Cursor cursor = getContentResolver().query(children, columns, null, null, null)) {
+                while (cursor != null && cursor.moveToNext()) {
+                    String id = cursor.getString(0);
+                    if (DocumentsContract.Document.MIME_TYPE_DIR.equals(cursor.getString(2))) {
+                        pending.add(id);
+                        continue;
+                    }
+                    String name = cursor.getString(1) == null ? null : textureName(cursor.getString(1));
+                    if (name == null) continue;
+                    try (InputStream input = getContentResolver().openInputStream(DocumentsContract.buildDocumentUriUsingTree(tree, id))) {
+                        if (input != null) saveTexture(input, folder, name);
+                    }
+                }
+            }
+        }
+    }
+
+    private void importPack(Uri uri, boolean fromFolder) {
+        importing = true;
+        imported = 0;
+        File part = new File(getFilesDir(), "hd-textures.part");
+        new Thread(() -> {
+            String error = null;
+            try {
+                deleteFolder(part);
+                if (!part.mkdirs()) throw new IOException("mkdirs");
+                if (fromFolder) importFolder(uri, part);
+                else {
+                    int entries = 0;
+                    try (InputStream file = getContentResolver().openInputStream(uri);
+                         ZipInputStream input = new ZipInputStream(new java.io.BufferedInputStream(file, 1 << 16))) {
+                        for (ZipEntry entry; (entry = input.getNextEntry()) != null; entries++) {
+                            String name = entry.isDirectory() ? null : textureName(entry.getName());
+                            if (name != null) saveTexture(input, part, name);
+                        }
+                    }
+                    if (entries == 0) error = text("This is not a .zip file. For a .7z or .rar, extract it first, then use \u201cImport a folder\u201d.",
+                            "Ce n'est pas un fichier .zip. Pour un .7z ou un .rar, décompresse-le d'abord, puis choisis « Importer un dossier ».");
+                }
+                if (error == null && imported == 0) error = text("No Dolphin texture (tex1_\u2026 .png or .dds) found in there.",
+                        "Aucune texture Dolphin (tex1_\u2026 en .png ou .dds) trouvée là-dedans.");
+                if (error == null) {
+                    deleteFolder(packFolder());
+                    if (!part.renameTo(packFolder())) throw new IOException("renameTo");
+                }
+            } catch (IOException | RuntimeException e) {
+                error = text("Import failed: ", "L'import a échoué : ") + e.getMessage();
+            }
+            deleteFolder(part);
+            String outcome = error;
+            runOnUiThread(() -> {
+                importing = false;
+                packSize = -1;
+                if (outcome == null) preferences().edit().putBoolean("hd_textures", true).commit();
+                else if (!isDestroyed()) notice(outcome);
+                showPack();
+            });
+        }).start();
+        showPack();
     }
 
     private File wallpaperFile() {
@@ -568,6 +725,7 @@ public final class LauncherActivity extends Activity {
         else if (request == PICK_ISO) selectIso(uri);
         else if (request == SAVE_LOG) exportLog(uri);
         else if (request == PICK_BACKGROUND) saveWallpaper(uri);
+        else if (request == PICK_PACK_ZIP || request == PICK_PACK_FOLDER) importPack(uri, request == PICK_PACK_FOLDER);
         refresh();
     }
 

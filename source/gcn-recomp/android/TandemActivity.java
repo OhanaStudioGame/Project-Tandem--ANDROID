@@ -44,6 +44,10 @@ public class TandemActivity extends NativeActivity {
                     String.valueOf(getSharedPreferences("tandem", MODE_PRIVATE).getInt("picture_scale", 1) + 1), true);
             android.system.Os.setenv("OHANA_UNLOCK",
                     getSharedPreferences("tandem", MODE_PRIVATE).getBoolean("unlock_all", false) ? "1" : "0", true);
+            java.io.File textures = new java.io.File(getFilesDir(), "hd-textures");
+            boolean hd = textures.isDirectory() && getSharedPreferences("tandem", MODE_PRIVATE).getBoolean("hd_textures", true);
+            android.system.Os.setenv("MKDD_HD_DIR", textures.getPath(), true);
+            android.system.Os.setenv("MKDD_DOLPHIN_HD", hd ? "1" : "0", true);
             TouchButtons buttons = new TouchButtons(getSharedPreferences("tandem", MODE_PRIVATE));
             android.system.Os.setenv("OHANA_TOUCH", buttons.nativeLayout(), true);
             buttons.writeAtlas(new java.io.File(getFilesDir(), "touch-buttons.rgba"));
