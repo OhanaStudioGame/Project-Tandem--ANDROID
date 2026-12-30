@@ -6,7 +6,10 @@
 #include "display_config.h"
 #include "gx/render_gl.h"
 extern "C" {
-#include "recomp_funcs.h"
+#include "recomp.h"
+void orig_getPerspAspect__6SystemFv(CPU* c);
+void orig_getPerspAspectDiv2__6SystemFv(CPU* c);
+void orig_getPerspAspectDiv4__6SystemFv(CPU* c);
 }
 #include <atomic>
 #include <algorithm>

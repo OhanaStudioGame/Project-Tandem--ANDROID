@@ -277,10 +277,16 @@ static inline uint32_t FPSCR_READ(CPU* c) {
 /* ---- runtime services called from generated code ---- */
 typedef void (*RecompFn)(CPU*);
 typedef struct { uint32_t addr; RecompFn fn; const char* name; } RecompFunc;
+#ifdef GCN_GAME_LIBRARY
+extern const RecompFunc* g_recomp_funcs;
+extern uint32_t g_recomp_func_count;
+extern uint32_t g_recomp_code_base, g_recomp_code_end;
+#else
 extern const RecompFunc g_recomp_funcs[];
 extern const uint32_t g_recomp_func_count;
 /* The DOL's code sections: every function the table can hold lies in [base, end). */
 extern const uint32_t g_recomp_code_base, g_recomp_code_end;
+#endif
 /* Code the game loads from its data files at run time, recompiled at canonical addresses
    and bound to where the game put it on first call; see runtime/modules.cpp. */
 typedef struct { uint32_t canon, size, entry, code_end; const uint8_t* bytes; const char* name; } RecompModule;

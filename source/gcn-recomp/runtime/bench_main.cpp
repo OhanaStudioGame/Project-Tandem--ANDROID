@@ -13,6 +13,7 @@
 // than gameplay and would otherwise skew the average. Those are reported but excluded
 // from the steady-state figure, so numbers from two devices are comparable.
 #include "runtime.h"
+#include "game_library.h"
 #include "platform.h"
 #include "gx/render.h"
 #include "input_script.h"
@@ -70,6 +71,14 @@ int main(int argc, char** argv) {
     for (auto& e : g_log_enabled) e = false;
     plat_install_crash_handlers(on_interrupt, on_fault);
 
+#ifdef GCN_GAME_LIBRARY
+    std::string game_error;
+    const char* game_path = getenv("GCN_GAME_FILE");
+    if (!game_path || !game_library_load(game_path, game_error)) {
+        fprintf(stderr, "game library: %s\n", game_path ? game_error.c_str() : "GCN_GAME_FILE is not set");
+        return 1;
+    }
+#endif
     mem_init();
     timing_init();
     // The benchmark measures the host, so the guest runs flat out: virtual time is never

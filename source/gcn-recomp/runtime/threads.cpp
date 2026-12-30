@@ -574,7 +574,18 @@ void debug_dump_threads() {
             fprintf(stderr, "    %08X %s\n", a, func_name(a));
         }
 #else
-        fprintf(stderr, "  (built without GCN_TRACE_CALLS, so there is no guest call stack)\n");
+        {
+            uint32_t sp = c->r[1];
+            for (int depth = 0; depth < 24 && sp >= 0x80003000u && sp < 0x81800000u && !(sp & 3); depth++) {
+                const uint32_t next = mem_r32(sp);
+                if (next <= sp || next >= 0x81800000u) break;
+                const uint32_t ret = mem_r32(next + 4);
+                uint32_t start = 0;
+                const char* name = func_containing(ret, &start);
+                fprintf(stderr, "    %08X  %s+0x%X\n", ret, name, ret - start);
+                sp = next;
+            }
+        }
 #endif
     }
 }

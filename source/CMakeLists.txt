@@ -45,9 +45,9 @@ message(STATUS "Online build compatibility: ${MKDD_BUILD_ID}")
 gcn_add_game(
   NAME mkdd
   TITLE "Mario Kart: Double Dash!!"
-  LABEL "Project Tandem"
-  DISC_ID GM4E01
-  DOL_SHA1 e389e50357d4a5076ab3d38672204658f411123d
+  LABEL "Tandem Europe"
+  DISC_ID GM4P01
+  DOL_SHA1 f3bf225dd81cd9eb094fa9f8415f95f6bbcb9d10
   SYMBOLS ${CMAKE_SOURCE_DIR}/analysis/symbols.txt
   TABLES ${CMAKE_SOURCE_DIR}/recomp
   FPS 60
@@ -57,13 +57,7 @@ gcn_add_game(
   # sticks respond, for controls.txt (docs/dev/controls.md).
   SOURCES ${CMAKE_SOURCE_DIR}/src/race.cpp ${CMAKE_SOURCE_DIR}/src/vr_mkdd.cpp ${CMAKE_SOURCE_DIR}/src/motion.cpp
           ${CMAKE_SOURCE_DIR}/src/controls.cpp ${CMAKE_SOURCE_DIR}/src/widescreen.cpp
-          ${CMAKE_SOURCE_DIR}/src/online_sync.cpp
-          ${CMAKE_SOURCE_DIR}/src/rollback_probe.cpp
-          ${CMAKE_SOURCE_DIR}/src/full_frame_probe.cpp
-          ${CMAKE_SOURCE_DIR}/src/native_checkpoint.cpp
-          ${CMAKE_SOURCE_DIR}/src/online_menu.cpp
-          ${CMAKE_SOURCE_DIR}/src/online_tags.cpp
-          ${CMAKE_SOURCE_DIR}/src/online_room.cpp
+          ${CMAKE_SOURCE_DIR}/src/offline.cpp
   # The headset app and its harness, on an Android build.
   ANDROID_PACKAGE com.ethannicholas.mkdd)
 

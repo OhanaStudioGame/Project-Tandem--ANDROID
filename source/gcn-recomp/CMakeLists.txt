@@ -18,6 +18,7 @@ option(GCN_BENCH_ONLY "Build only the headless benchmark (no SDL2, no renderer)"
 # "which guest function did that?" and gives a crash dump something to print.
 option(GCN_TRACE_CALLS "Maintain a guest call stack (diagnostics)" OFF)
 option(GCN_GUEST_CHECKS "Call the game project's consistency checks at every poll, DMA and frame (diagnostics)" OFF)
+option(GCN_GAME_LIBRARY "Load the recompiled game from a separate library at run time" OFF)
 option(GCN_ANDROID_VULKAN "Build the Android frontend with the Vulkan GX backend" OFF)
 option(GCN_ANDROID_EOS "Enable EOS multiplayer in the Android OpenGL ES frontend" OFF)
 
@@ -181,7 +182,7 @@ function(gcn_add_game)
   set(RT ${GCN_RECOMP_DIR}/runtime)
 
   # ---- Recompiled game code ----
-  if(HAVE_GAME_ISO)
+  if(HAVE_GAME_ISO AND NOT GCN_GAME_LIBRARY)
     execute_process(COMMAND ${Python3_EXECUTABLE} ${GCN_RECOMP_DIR}/recomp/extract_dol.py
                             "${GAME_ISO}" ${GAME_DOL} ${G_DISC_ID} ${G_DOL_SHA1}
                     RESULT_VARIABLE EXTRACT_RESULT)
@@ -279,6 +280,15 @@ function(gcn_add_game)
       target_compile_options(game_recomp PRIVATE -O2 -fno-strict-aliasing -Wno-unused-label -Wno-unused-variable
                              -Wno-parentheses-equality -ffp-contract=off)
     endif()
+  endif()
+
+  if(GCN_GAME_LIBRARY)
+    file(SHA256 ${RT}/recomp.h _game_abi)
+    string(SUBSTRING ${_game_abi} 0 16 GCN_GAME_ABI)
+    set(GCN_GAME_ABI ${GCN_GAME_ABI} PARENT_SCOPE)
+    add_library(game_recomp INTERFACE)
+    target_compile_definitions(game_recomp INTERFACE GCN_GAME_LIBRARY GCN_GAME_ABI="${GCN_GAME_ABI}")
+    target_include_directories(game_recomp INTERFACE ${RT})
   endif()
 
   # ---- Runtime ----
@@ -391,11 +401,12 @@ function(gcn_add_game)
 
   # Headless benchmark: reports how fast the guest advances, with no graphics or audio
   # in the way. Used to compare host CPUs.
-  if(HAVE_GAME_ISO)
+  if(HAVE_GAME_ISO OR (GCN_GAME_LIBRARY AND NOT ANDROID))
     add_executable(${G_NAME}_bench ${BENCH_SOURCES} ${G_SOURCES})
     _gcn_set_standards(${G_NAME}_bench)
     target_include_directories(${G_NAME}_bench PRIVATE ${RT} ${RECOMP_GEN_DIR})
-    target_link_libraries(${G_NAME}_bench PRIVATE game_recomp)
+    target_link_libraries(${G_NAME}_bench PRIVATE game_recomp ${CMAKE_DL_LIBS})
+    set_target_properties(${G_NAME}_bench PROPERTIES ENABLE_EXPORTS ON)
     target_compile_options(${G_NAME}_bench PRIVATE ${GCN_RUNTIME_WARNINGS})
     target_compile_definitions(${G_NAME}_bench PRIVATE ${GCN_GAME_DEFS})
     if(WIN32)
@@ -423,7 +434,7 @@ function(gcn_add_game)
     target_compile_definitions(runtime_check PRIVATE ${GCN_GAME_DEFS} ${GCN_GL_DEFS})
   endif()
 
-  if(HAVE_GAME_ISO AND NOT GCN_BENCH_ONLY AND NOT ANDROID)
+  if(HAVE_GAME_ISO AND NOT GCN_GAME_LIBRARY AND NOT GCN_BENCH_ONLY AND NOT ANDROID)
     add_executable(${G_NAME} ${RUNTIME_SOURCES} ${G_SOURCES})
     _gcn_set_standards(${G_NAME})
     target_include_directories(${G_NAME} PRIVATE ${GLAD_INCLUDE_DIR})
@@ -581,7 +592,7 @@ function(gcn_add_game)
     target_link_options(${G_NAME} PRIVATE -u ANativeActivity_onCreate)
     set(GCN_ANDROID_FEATURE "<uses-feature android:name=\"android.hardware.vulkan.version\" android:required=\"true\" />")
     configure_file(${AND_DIR}/AndroidManifest.xml.in ${CMAKE_BINARY_DIR}/AndroidManifest.xml @ONLY)
-  elseif(ANDROID AND HAVE_GAME_ISO AND G_ANDROID_PACKAGE)
+  elseif(ANDROID AND (HAVE_GAME_ISO OR GCN_GAME_LIBRARY) AND G_ANDROID_PACKAGE)
     set(AND_DIR ${GCN_RECOMP_DIR}/android)
     set(ANDROID_SOURCES ${CORE_SOURCES} ${RT}/gx/render_gl.cpp ${RT}/gx/shadergen.cpp
       ${RT}/gx/gl_load.cpp ${RT}/png.cpp ${GLAD_SOURCE} ${G_SOURCES} ${AND_DIR}/egl_main.cpp ${AND_DIR}/gamepad.cpp)
@@ -589,6 +600,7 @@ function(gcn_add_game)
     add_library(${G_NAME} SHARED ${ANDROID_SOURCES})
     _gcn_set_standards(${G_NAME})
     target_include_directories(${G_NAME} PRIVATE ${AND_DIR} ${RT} ${RECOMP_GEN_DIR} ${GLAD_INCLUDE_DIR})
+    target_link_libraries(${G_NAME} PRIVATE ${CMAKE_DL_LIBS})
     if(NOT TARGET native_app_glue)
       add_library(native_app_glue STATIC ${ANDROID_NDK}/sources/android/native_app_glue/android_native_app_glue.c)
       target_include_directories(native_app_glue PUBLIC ${ANDROID_NDK}/sources/android/native_app_glue)

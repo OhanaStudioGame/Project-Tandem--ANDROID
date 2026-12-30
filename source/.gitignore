@@ -25,3 +25,8 @@ __pycache__/
 *.pyc
 panic.txt
 .DS_Store
+build-*/
+*.iso
+*.dol
+*.jeu
+__pycache__/

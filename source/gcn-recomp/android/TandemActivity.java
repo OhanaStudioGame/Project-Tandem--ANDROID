@@ -36,11 +36,24 @@ public class TandemActivity extends NativeActivity {
     protected void onCreate(Bundle state) {
         if (getPackageName().endsWith(".turniptest"))
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        try {
+            android.system.Os.setenv("GCN_LANGUAGE", languageCode(), true);
+        } catch (android.system.ErrnoException ignored) {
+        }
         super.onCreate(state);
         inputManager = (InputManager) getSystemService(INPUT_SERVICE);
         inputManager.registerInputDeviceListener(controllers, new Handler(Looper.getMainLooper()));
         publishControllerPresence();
-        ensurePublicIsoFolder();
+    }
+
+    private static String languageCode() {
+        switch (java.util.Locale.getDefault().getLanguage()) {
+            case "de": return "1";
+            case "fr": return "2";
+            case "es": return "3";
+            case "it": return "4";
+            default: return "0";
+        }
     }
 
     @Override
@@ -105,36 +118,6 @@ public class TandemActivity extends NativeActivity {
 
     private static native void nativeGamepadChanged(int deviceId);
     private static native void nativeGamepadPresence(boolean connected);
-
-    /** Create the user-visible ISO directory without storage permissions on Android Q+. */
-    private void ensurePublicIsoFolder() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            android.util.Log.i("TANDEM-ISO", "Pasta publica requer selecao SAF neste Android");
-            return;
-        }
-        try {
-            ContentResolver resolver = getContentResolver();
-            Uri collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
-            String relative = Environment.DIRECTORY_DOCUMENTS + "/Project Tandem/ISOs";
-            String[] projection = { MediaStore.MediaColumns._ID };
-            String selection = MediaStore.MediaColumns.RELATIVE_PATH + "=? AND "
-                    + MediaStore.MediaColumns.DISPLAY_NAME + "=?";
-            String[] args = { relative + "/", ".nomedia" };
-            try (android.database.Cursor cursor = resolver.query(collection, projection, selection, args, null)) {
-                if (cursor != null && cursor.moveToFirst()) return;
-            }
-            ContentValues values = new ContentValues();
-            values.put(MediaStore.MediaColumns.DISPLAY_NAME, ".nomedia");
-            values.put(MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream");
-            values.put(MediaStore.MediaColumns.RELATIVE_PATH, relative);
-            Uri created = resolver.insert(collection, values);
-            android.util.Log.i("TANDEM-ISO", created != null
-                    ? "Pasta publica pronta: Documents/Project Tandem/ISOs"
-                    : "Nao foi possivel criar pasta publica; SAF continua disponivel");
-        } catch (Exception e) {
-            android.util.Log.i("TANDEM-ISO", "Pasta publica indisponivel; SAF continua disponivel");
-        }
-    }
 
     public void openEosConfigPicker() {
         runOnUiThread(new Runnable() {

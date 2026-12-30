@@ -8,7 +8,7 @@ import hashlib
 import json
 from pathlib import Path
 
-DISC_SHA1 = 'e389e50357d4a5076ab3d38672204658f411123d'
+DISC_SHA1 = 'f3bf225dd81cd9eb094fa9f8415f95f6bbcb9d10'
 
 
 def inputs(root):
@@ -45,7 +45,7 @@ def identity(root, policy):
         files[name] = file_hash
         digest.update(name.encode() + b'\0' + file_hash.encode() + b'\0')
     return dict(format=1, id=digest.hexdigest()[:16], sha256=digest.hexdigest(),
-                disc_id='GM4E01', dol_sha1=DISC_SHA1, policy=policy, files=files)
+                disc_id='GM4P01', dol_sha1=DISC_SHA1, policy=policy, files=files)
 
 
 def main():

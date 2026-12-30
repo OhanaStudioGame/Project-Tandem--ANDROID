@@ -33,7 +33,7 @@ uint32_t boot_load(const char* iso_path) {
     mem_w32(0x80000024, 1);
     mem_w32(0x80000028, RAM_SIZE);
     mem_w32(0x8000002C, 0x10000006);        // console type: latest devkit (as Dolphin)
-    mem_w32(0x800000CC, 0);                 // NTSC
+    mem_w32(0x800000CC, GCN_DISC_ID[3] == 'P' ? 1 : 0);
     mem_w32(0x800000D0, ARAM_SIZE);
     mem_w32(0x800000F0, RAM_SIZE);
     mem_w32(0x800000F8, 162000000);         // bus clock

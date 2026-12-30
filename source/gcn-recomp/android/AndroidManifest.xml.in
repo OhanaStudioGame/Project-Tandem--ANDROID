@@ -6,15 +6,20 @@
         android:label="@G_LABEL@" android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher" android:hasCode="true">
         <activity android:name="@G_ANDROID_PACKAGE@.TandemActivity"
-android:screenOrientation="landscape"
+            android:screenOrientation="sensorLandscape" android:process=":game"
             android:label="@G_LABEL@" android:configChanges="orientation|screenSize|keyboardHidden"
-            android:exported="true">
+            android:exported="false">
             <meta-data android:name="android.app.lib_name" android:value="@G_NAME@" />
+        </activity>
+        <activity android:name="@G_ANDROID_PACKAGE@.LauncherActivity"
+            android:label="@G_LABEL@" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <meta-data android:name="tandem.abi" android:value="@G_DISC_ID@-@GCN_GAME_ABI@" />
     
         @GCN_ANDROID_EOS_ACTIVITY@
     </application>

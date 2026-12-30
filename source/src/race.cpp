@@ -11,9 +11,9 @@
 namespace mkdd {
 namespace {
 
-constexpr uint32_t kRaceManager = 0x803CB7E8;  // RaceMgr::sRaceManager
-constexpr uint32_t kPaused = 0x803CB6DC;       // PauseManager::mIsPause
-constexpr uint32_t kKartCtrl = 0x803CC588;     // the kart controller: the karts' bodies, then
+constexpr uint32_t kRaceManager = 0x803D5628;  // RaceMgr::sRaceManager
+constexpr uint32_t kPaused = 0x803D551C;       // PauseManager::mIsPause
+constexpr uint32_t kKartCtrl = 0x803D63C8;     // the kart controller: the karts' bodies, then
 constexpr uint32_t kCameras = 0x200;           //   the players' cameras (KartCam*)
 // KartCam
 constexpr uint32_t kTargetBody = 0x00;         // the KartBody it follows

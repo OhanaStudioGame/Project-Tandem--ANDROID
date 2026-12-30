@@ -44,6 +44,47 @@ void audio_close();
 
 #include "runtime.h"
 #include "platform.h"
+#include "game_library.h"
+#include <cstdarg>
+
+static void tandem_log(int priority, const char* tag, const char* format, ...) __attribute__((format(printf, 3, 4)));
+static void tandem_log(int priority, const char* tag, const char* format, ...) {
+    char line[1024];
+    va_list arguments;
+    va_start(arguments, format);
+    vsnprintf(line, sizeof(line), format, arguments);
+    va_end(arguments);
+    __android_log_write(priority, tag, line);
+    fprintf(stderr, "[%s] %s\n", tag, line);
+}
+#define __android_log_print tandem_log
+
+void debug_dump_threads();
+
+static void on_interrupt() { plat_exit_now(1); }
+
+static void on_fault(const void* address, int code) {
+    const auto a = reinterpret_cast<uintptr_t>(address);
+    const auto base = reinterpret_cast<uintptr_t>(g_mem);
+    if (g_mem && a >= base && a < base + 0x40000000u)
+        fprintf(stderr, "FAULT: guest memory %08lX\n", static_cast<unsigned long>(a - base));
+    else
+        fprintf(stderr, "FAULT: host address %p (code %d)\n", address, code);
+    plat_backtrace_print();
+    debug_dump_threads();
+    plat_exit_now(1);
+}
+
+static void open_journal(const std::string& root) {
+    const std::string path = root + "/journal.txt";
+    rename(path.c_str(), (root + "/journal-previous.txt").c_str());
+    if (freopen(path.c_str(), "w", stderr)) setvbuf(stderr, nullptr, _IOLBF, 4096);
+}
+
+static void report_error(const std::string& root, const std::string& reason) {
+    fprintf(stderr, "ERROR: %s\n", reason.c_str());
+    std::ofstream(root + "/error.txt") << reason;
+}
 #include "hw/pad.h"
 #include "gamepad.h"
 #include "input_script.h"
@@ -415,8 +456,7 @@ static bool iso_fd_has_gamecube_header(int fd) {
     char header[6]{};
     if (fd < 0 || pread(fd, header, sizeof(header), 0) != sizeof(header))
         return false;
-    // This recompilation targets Mario Kart: Double Dash!! GM4E01.
-    return memcmp(header, "GM4E01", sizeof(header)) == 0;
+    return memcmp(header, GCN_DISC_ID, sizeof(header)) == 0;
 }
 
 void update_surface_size() {
@@ -477,6 +517,8 @@ bool start(ANativeWindow* window) {
        !egl_api.MakeCurrent(display,surface,surface,context)) return false;
     const int version=gl_load_with(gl_proc);
     __android_log_print(ANDROID_LOG_INFO,"TANDEM-GL","GLAD version=%d EGL=%p",version,display);
+    __android_log_print(ANDROID_LOG_INFO,"TANDEM-GL","%s, %s",
+        reinterpret_cast<const char*>(glGetString(GL_RENDERER)),reinterpret_cast<const char*>(glGetString(GL_VERSION)));
     if(version<32) return false;
     if (using_zink && !renderer_initialized) {
         const char* renderer = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
@@ -1179,6 +1221,22 @@ void android_main(android_app* app) {
     setenv("MKDD_ONLINE_MENU", "1", 1);
 #endif
 
+    const std::string files = app->activity->internalDataPath;
+    open_journal(files);
+    plat_install_crash_handlers(on_interrupt, on_fault);
+    std::string game_error;
+    if (!game_library_load((files + "/game.so").c_str(), game_error)) {
+        report_error(files, game_error);
+        ANativeActivity_finish(app->activity);
+        while (!app->destroyRequested) {
+            int events;
+            android_poll_source* source = nullptr;
+            if (ALooper_pollOnce(100, nullptr, &events, reinterpret_cast<void**>(&source)) >= 0 && source)
+                source->process(app, source);
+        }
+        plat_exit_now(0);
+    }
+
     tandem_enable_immersive(app->activity);
 
     app_dummy();
@@ -1273,12 +1331,14 @@ void android_main(android_app* app) {
         }
         if (!iso_fd_has_gamecube_header(iso_fd)) {
             __android_log_print(ANDROID_LOG_ERROR,"TANDEM-ISO",
-                                "Arquivo selecionado nao e uma ISO GM4E01; selecione a imagem do jogo");
+                                "Arquivo selecionado nao e uma ISO " GCN_DISC_ID "; selecione a imagem do jogo");
             close(iso_fd);
             iso_fd = -1;
             iso_display_name.clear();
             iso_lock.unlock();
-            continue;
+            report_error(files, "ISO " GCN_DISC_ID);
+            ANativeActivity_finish(app->activity);
+            plat_exit_now(0);
         }
         const std::string iso = "/proc/self/fd/" + std::to_string(iso_fd);
         __android_log_print(ANDROID_LOG_INFO,"TANDEM-ISO","ISO SAF selecionada: %s fd=%d (sem copia)", iso_display_name.c_str(), iso_fd);
@@ -1335,5 +1395,5 @@ void android_main(android_app* app) {
             }
         }
     }
-    audio_close(); stop(true); threads_request_quit();
+    audio_close(); stop(true); fflush(stderr); plat_exit_now(0);
 }
