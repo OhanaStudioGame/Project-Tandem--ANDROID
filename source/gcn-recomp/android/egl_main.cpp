@@ -1347,6 +1347,10 @@ void android_main(android_app* app) {
         iso_lock.unlock();
         g_save_dir=root;
         display_set_widescreen(true);
+        {
+            const char* fill = getenv("OHANA_MENU_FILL");
+            display_set_menu_fill(!fill || *fill == '0' ? MenuFill::Blur : *fill == '1' ? MenuFill::Stretch : MenuFill::Bars);
+        }
         mem_init(); timing_init(); input_script_init(); configure_game_boot();
         uint32_t entry=boot_load(iso.c_str()); threads_start_boot(entry);
         // TANDEM_K004_AUDIO_START

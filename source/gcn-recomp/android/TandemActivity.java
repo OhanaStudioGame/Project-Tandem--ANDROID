@@ -38,6 +38,8 @@ public class TandemActivity extends NativeActivity {
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         try {
             android.system.Os.setenv("GCN_LANGUAGE", languageCode(), true);
+            android.system.Os.setenv("OHANA_MENU_FILL",
+                    String.valueOf(getSharedPreferences("tandem", MODE_PRIVATE).getInt("menu_fill", 0)), true);
         } catch (android.system.ErrnoException ignored) {
         }
         super.onCreate(state);

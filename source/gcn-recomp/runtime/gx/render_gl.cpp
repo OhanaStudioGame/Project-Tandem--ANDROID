@@ -15,6 +15,7 @@
 #include "render_gl.h"
 #include "interpolation.h"
 #include "scanout_overlay.h"
+#include "display_config.h"
 #include "shadergen.h"
 #include "gl.h"
 #include <algorithm>
@@ -2556,6 +2557,67 @@ static void blit_rect_to_output(GLuint src_tex, uint32_t tex_w, uint32_t tex_h, 
 static void blit_to_output(const EfbCopyCmd& c, GLuint src_tex) {
     blit_rect_to_output(src_tex, EFB_W, EFB_H, c.src_x, c.src_y, c.src_w, c.src_h);
 }
+struct BlurStep { GLuint tex, fbo; };
+static BlurStep g_blur[5];
+static GLuint g_blur_source;
+
+static void blur_size(int step, int& w, int& h) {
+    static const int widths[5] = {320, 160, 80, 40, 80};
+    w = widths[step];
+    h = w * 3 / 4;
+}
+
+static void draw_blurred_sides(GLuint src_tex, uint32_t tex_h, uint32_t rx, uint32_t ry, uint32_t rw, uint32_t rh, float aspect) {
+    if (!g_blur_source) {
+        glGenFramebuffers(1, &g_blur_source);
+        for (int i = 0; i < 5; i++) {
+            int w, h;
+            blur_size(i, w, h);
+            glGenTextures(1, &g_blur[i].tex);
+            glBindTexture(GL_TEXTURE_2D, g_blur[i].tex);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glGenFramebuffers(1, &g_blur[i].fbo);
+            glBindFramebuffer(GL_FRAMEBUFFER, g_blur[i].fbo);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_blur[i].tex, 0);
+        }
+    }
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, g_blur_source);
+    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, src_tex, 0);
+    int from_x0 = int(rx * g_scale), from_y0 = int((tex_h - ry - rh) * g_scale);
+    int from_x1 = int((rx + rw) * g_scale), from_y1 = int((tex_h - ry) * g_scale);
+    for (int i = 0; i < 5; i++) {
+        int w, h;
+        blur_size(i, w, h);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, g_blur[i].fbo);
+        glBlitFramebuffer(from_x0, from_y0, from_x1, from_y1, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, g_blur[i].fbo);
+        from_x0 = from_y0 = 0;
+        from_x1 = w;
+        from_y1 = h;
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, g_output_fbo);
+    glUseProgram(g_blit_prog);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, g_blur[4].tex);
+    glBindSampler(0, 0);
+    glUniform1i(g_blit_u_src, 0);
+    const float half = 0.5f * g_flat_aspect / aspect;
+    const float rect[4] = {0.0f, 0.5f + half, 1.0f, 0.5f - half};
+    glUniform4fv(g_blit_u_rect, 1, rect);
+    glBindVertexArray(g_copy_vao);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glEnable(GL_BLEND);
+    glBlendEquation(GL_FUNC_ADD);
+    glBlendFunc(GL_ZERO, GL_CONSTANT_COLOR);
+    glBlendColor(0.6f, 0.6f, 0.6f, 1.0f);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glDisable(GL_BLEND);
+}
+
 static void blit_rect_to_output(GLuint src_tex, uint32_t tex_w, uint32_t tex_h, uint32_t rx, uint32_t ry, uint32_t rw, uint32_t rh) {
     glBindFramebuffer(GL_FRAMEBUFFER, g_output_fbo);
     glDisable(GL_SCISSOR_TEST);
@@ -2570,7 +2632,11 @@ static void blit_rect_to_output(GLuint src_tex, uint32_t tex_w, uint32_t tex_h, 
     glClear(GL_COLOR_BUFFER_BIT);
     if (!g_output_fbo) {
         int w = g_win_w, h = g_win_h;
-        if (float(w) > g_flat_aspect * float(h) + 2.0f) w = int(lroundf(g_flat_aspect * float(h)));
+        if (float(w) > g_flat_aspect * float(h) + 2.0f) {
+            if (display_menu_fill() == MenuFill::Blur)
+                draw_blurred_sides(src_tex, tex_h, rx, ry, rw, rh, float(w) / float(h));
+            w = int(lroundf(g_flat_aspect * float(h)));
+        }
         else if (float(w) < g_flat_aspect * float(h) - 2.0f) h = int(lroundf(float(w) / g_flat_aspect));
         glViewport((g_win_w - w) / 2, (g_win_h - h) / 2, w, h);
     }

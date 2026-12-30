@@ -59,6 +59,7 @@ public final class LauncherActivity extends Activity {
     private TextView play;
     private TextView log;
     private TextView restore;
+    private TextView fill;
     private ImageView scene;
     private Bitmap wallpaper;
     private int wallpaperRequest;
@@ -172,6 +173,13 @@ public final class LauncherActivity extends Activity {
         play.setOnClickListener(view -> startActivity(new Intent(this, TandemActivity.class)));
         panel.addView(play, row(14));
 
+        fill = tool("", view -> {
+            preferences().edit().putInt("menu_fill", (preferences().getInt("menu_fill", 0) + 1) % 3).commit();
+            showFill();
+        });
+        panel.addView(fill, row(10));
+        showFill();
+
         LinearLayout tools = new LinearLayout(this);
         TextView background = tool(text("Wallpaper", "Fond d'écran"), view -> pick(PICK_BACKGROUND));
         tools.addView(background, tile(0));
@@ -237,6 +245,11 @@ public final class LauncherActivity extends Activity {
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
         params.setMarginStart(dp(start));
         return params;
+    }
+
+    private void showFill() {
+        String[] names = {text("blurred sides", "côtés floutés"), text("stretched", "image étirée"), text("black bars", "bandes noires")};
+        fill.setText(text("Game menus: ", "Menus du jeu : ") + names[preferences().getInt("menu_fill", 0)]);
     }
 
     private File wallpaperFile() {
