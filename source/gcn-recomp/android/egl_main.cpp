@@ -45,6 +45,7 @@ void audio_close();
 #include "runtime.h"
 #include "platform.h"
 #include "game_library.h"
+#include "display_config.h"
 #include <cstdarg>
 
 static void tandem_log(int priority, const char* tag, const char* format, ...) __attribute__((format(printf, 3, 4)));
@@ -467,6 +468,7 @@ void update_surface_size() {
     surface_width = w;
     surface_height = h;
     gx::render_set_window_size(w, h);
+    display_set_output_aspect(static_cast<float>(w) / static_cast<float>(h));
     if (using_zink)
         __android_log_print(ANDROID_LOG_INFO, "TANDEM-DRIVER", "EGL output buffer: %dx%d (requested 1386x640)", w, h);
 }
@@ -1344,6 +1346,7 @@ void android_main(android_app* app) {
         __android_log_print(ANDROID_LOG_INFO,"TANDEM-ISO","ISO SAF selecionada: %s fd=%d (sem copia)", iso_display_name.c_str(), iso_fd);
         iso_lock.unlock();
         g_save_dir=root;
+        display_set_widescreen(true);
         mem_init(); timing_init(); input_script_init(); configure_game_boot();
         uint32_t entry=boot_load(iso.c_str()); threads_start_boot(entry);
         // TANDEM_K004_AUDIO_START

@@ -1817,6 +1817,12 @@ void renderer_efb_copy(uint32_t dest_addr, bool /*unused*/) {
     bool half = (v >> 9) & 1;
     cc.dst_w = half ? cc.src_w / 2 : cc.src_w;
     cc.dst_h = half ? cc.src_h / 2 : cc.src_h;
+    const uint32_t y_scale = bp[0x4E] & 0x1FF;
+    if (cc.to_xfb && ((v >> 10) & 1) && y_scale && y_scale < 256) {
+        cc.dst_h = (cc.src_h - 1) * 256 / y_scale + 1;
+        const uint32_t height = vi_display_height();
+        if (cc.dst_h < height && cc.dst_h + 4 >= height) cc.dst_h = height;
+    }
     uint32_t tf = (v >> 3) & 0xF;
     cc.format = tf / 2 + (tf & 1) * 8;
     if ((v >> 15) & 1) cc.format |= 0x10;

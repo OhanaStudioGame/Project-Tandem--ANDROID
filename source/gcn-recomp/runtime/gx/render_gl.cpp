@@ -2568,6 +2568,12 @@ static void blit_rect_to_output(GLuint src_tex, uint32_t tex_w, uint32_t tex_h, 
     glViewport(0, 0, g_win_w, g_win_h);
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT);
+    if (!g_output_fbo) {
+        int w = g_win_w, h = g_win_h;
+        if (float(w) > g_flat_aspect * float(h) + 2.0f) w = int(lroundf(g_flat_aspect * float(h)));
+        else if (float(w) < g_flat_aspect * float(h) - 2.0f) h = int(lroundf(float(w) / g_flat_aspect));
+        glViewport((g_win_w - w) / 2, (g_win_h - h) / 2, w, h);
+    }
     glUseProgram(g_blit_prog);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, src_tex);

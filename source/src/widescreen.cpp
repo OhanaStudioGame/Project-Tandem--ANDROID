@@ -26,8 +26,8 @@ uint64_t frame_state() {return state(mkdd::race_read());}
 void frame(const gx::Batch& batch, const std::vector<uint8_t>&) {
     hud_started = false;
     const bool wide = (batch.user_state&5u)==5u;
-    const bool extra_wide = (batch.user_state&4u)!=0;
-    gx::render_set_flat_aspect((wide || extra_wide || (batch.user_state&8u)) ? 16.0f / 9.0f : 4.0f / 3.0f, wide ? 0.75f : 1.0f);
+    const float aspect = wide ? display_output_aspect() : 4.0f / 3.0f;
+    gx::render_set_flat_aspect(aspect, 4.0f / 3.0f / aspect);
 }
 float hud_anchor(const gx::Batch& b, const gx::Cmd& c) {
     if (!(b.user_state&2u)) return 0;
@@ -62,8 +62,8 @@ const bool installed = [] {
     return true;
 }();
 void widen(CPU* c) {
-    if (display_widescreen()) {
-        c->f[1].d = (float)(c->f[1].d * (4.0 / 3.0));
+    if (display_widescreen() && mkdd::race_read().exists) {
+        c->f[1].d = (float)(c->f[1].d * display_output_aspect() * 0.75f);
         c->ps1[1] = c->f[1].d;
     }
 }

@@ -3,6 +3,8 @@
 // Shared by desktop frontends and game-specific camera hooks. Disabled by default.
 void display_set_widescreen(bool enabled);
 bool display_widescreen();
+void display_set_output_aspect(float aspect);
+float display_output_aspect();
 // The game decides when its desktop settings hint is appropriate. The frontend
 // only displays the host overlay, without reading guest addresses or state.
 void display_set_settings_hint(bool visible);
