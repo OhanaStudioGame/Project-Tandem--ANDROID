@@ -4,13 +4,18 @@
     @GCN_ANDROID_FEATURE@
     <application android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"
         android:label="@G_LABEL@" android:icon="@mipmap/ic_launcher"
-        android:roundIcon="@mipmap/ic_launcher" android:hasCode="true">
+        android:roundIcon="@mipmap/ic_launcher" android:hasCode="true"
+        android:appCategory="game">
         <activity android:name="@G_ANDROID_PACKAGE@.TandemActivity"
             android:screenOrientation="sensorLandscape" android:process=":game"
             android:label="@G_LABEL@" android:configChanges="orientation|screenSize|keyboardHidden"
             android:exported="false">
             <meta-data android:name="android.app.lib_name" android:value="@G_NAME@" />
         </activity>
+        <activity android:name="@G_ANDROID_PACKAGE@.ControlsActivity"
+            android:screenOrientation="sensorLandscape"
+            android:label="@G_LABEL@" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:exported="false" />
         <activity android:name="@G_ANDROID_PACKAGE@.LauncherActivity"
             android:label="@G_LABEL@" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:exported="true">

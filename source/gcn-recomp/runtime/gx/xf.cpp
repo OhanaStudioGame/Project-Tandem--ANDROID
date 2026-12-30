@@ -3,6 +3,7 @@
 // texgen) on the CPU, primitive assembly, pixel-state snapshots and EFB copies.
 #include <cstdlib>
 #include "../runtime.h"
+#include "../platform.h"
 #include "gx.h"
 #include "render.h"
 #include "texture.h"
@@ -1277,6 +1278,7 @@ struct XfHelper {
 static std::vector<std::unique_ptr<XfHelper>> g_helpers;
 
 static void helper_main(XfHelper* h) {
+    plat_thread_name("ohana-helper");
     for (;;) {
         std::unique_lock<std::mutex> lk(h->m);
         h->cv.wait(lk, [h] { return h->busy && h->work; });
@@ -1367,6 +1369,7 @@ static std::deque<XfJob> g_xf_jobs;
 static constexpr size_t kMaxXfJobs = 1;
 
 static void xf_worker() {
+    plat_thread_name("ohana-geometry");
     for (;;) {
         XfJob job;
         {

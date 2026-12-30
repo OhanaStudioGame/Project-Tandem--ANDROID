@@ -40,7 +40,11 @@ public class TandemActivity extends NativeActivity {
             android.system.Os.setenv("GCN_LANGUAGE", languageCode(), true);
             android.system.Os.setenv("OHANA_MENU_FILL",
                     String.valueOf(getSharedPreferences("tandem", MODE_PRIVATE).getInt("menu_fill", 0)), true);
-        } catch (android.system.ErrnoException ignored) {
+            TouchButtons buttons = new TouchButtons(getSharedPreferences("tandem", MODE_PRIVATE));
+            android.system.Os.setenv("OHANA_TOUCH", buttons.nativeLayout(), true);
+            buttons.writeAtlas(new java.io.File(getFilesDir(), "touch-buttons.rgba"));
+        } catch (android.system.ErrnoException | java.io.IOException e) {
+            android.util.Log.w("OhanaTurbo", "start", e);
         }
         super.onCreate(state);
         inputManager = (InputManager) getSystemService(INPUT_SERVICE);

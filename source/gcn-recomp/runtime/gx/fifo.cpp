@@ -2,6 +2,7 @@
 #include <cstdlib>
 #include <algorithm>
 #include "../runtime.h"
+#include "../platform.h"
 #include "../replay_audit.h"
 #include "gx.h"
 #include "render.h"
@@ -237,6 +238,7 @@ static void turns_reached(uint64_t at) {
 }
 
 static void fe_thread_main() {
+    plat_thread_name("ohana-graphics");
     for (;;) {
         std::vector<uint8_t> chunk;
         uint64_t start;

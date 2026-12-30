@@ -421,6 +421,14 @@ void plat_record_fatal(const char* msg) {
 #endif
 }
 
+void plat_thread_name(const char* name) {
+#ifdef __ANDROID__
+    pthread_setname_np(pthread_self(), name);
+#else
+    (void)name;
+#endif
+}
+
 void plat_game_scheduling() {
 #ifdef _WIN32
     const char* enabled=getenv("GCN_GAME_SCHEDULING");

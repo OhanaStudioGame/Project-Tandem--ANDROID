@@ -46,6 +46,7 @@ void audio_close();
 #include "platform.h"
 #include "game_library.h"
 #include "display_config.h"
+#include "performance.h"
 #include <cstdarg>
 
 static void tandem_log(int priority, const char* tag, const char* format, ...) __attribute__((format(printf, 3, 4)));
@@ -92,6 +93,7 @@ static void report_error(const std::string& root, const std::string& reason) {
 #include "gx/render.h"
 #include "gx/render_gl.h"
 #include "gx/gl.h"
+#include "touch_controls.h"
 
 uint32_t boot_load(const char*);
 extern "C" void tandem_iso_selected(int fd, const char* display_name);
@@ -228,7 +230,10 @@ struct FrameRate {
         frames = 0;
     }
 } frame_rate;
+performance::GpuTimer gpu_timer;
 struct FrameStats {
+    double render_sum = 0, hud_sum = 0, swap_sum = 0, wait_sum = 0;
+    size_t draws = 0, copies = 0, bytes = 0;
     FrameClock::time_point last{};
     double render_max = 0, hud_max = 0, swap_max = 0, interval_max = 0, interval_sum = 0;
     unsigned count = 0, intervals = 0, slow = 0;
@@ -238,6 +243,9 @@ struct FrameStats {
         const auto ms = [](auto duration) {
             return std::chrono::duration<double, std::milli>(duration).count();
         };
+        render_sum += ms(rendered - begin);
+        hud_sum += ms(hud_ready - rendered);
+        swap_sum += ms(swapped - hud_ready);
         render_max = std::max(render_max, ms(rendered - begin));
         hud_max = std::max(hud_max, ms(hud_ready - rendered));
         swap_max = std::max(swap_max, ms(swapped - hud_ready));
@@ -253,6 +261,11 @@ struct FrameStats {
             __android_log_print(ANDROID_LOG_INFO, "TANDEM-GL",
                 "fps=%.2f frames>25ms=%u interval_max_ms=%.2f gx_max_ms=%.2f hud_max_ms=%.2f swap_max_ms=%.2f",
                 interval_sum > 0 ? intervals * 1000.0 / interval_sum : 0.0, slow, interval_max, render_max, hud_max, swap_max);
+            fprintf(stderr, "[perf-gpu] scene=%u avg ms: wait=%.2f render=%.2f hud=%.2f swap=%.2f gpu=%.2f (max %.2f, n=%u) | per frame: draws=%zu copies=%zu vertices=%zu KB\n",
+                    performance::scene.load(), wait_sum / count, render_sum / count, hud_sum / count, swap_sum / count,
+                    gpu_timer.samples ? gpu_timer.sum / gpu_timer.samples : -1.0, gpu_timer.worst, gpu_timer.samples,
+                    draws / count, copies / count, bytes / count / 1024);
+            gpu_timer.reset();
             *this = {};
             last = swapped;
         }
@@ -499,6 +512,7 @@ bool start(ANativeWindow* window) {
     EGLint visual=0; egl_api.GetConfigAttrib(display,config,EGL_NATIVE_VISUAL_ID,&visual);
     // TANDEM_K050_LOW_RES
     ANativeWindow_setBuffersGeometry(window,1386,640,visual);
+    performance::request_sixty_hertz(window);
     if (surface != EGL_NO_SURFACE && egl_window != window) {
         // The old native window really went away.  The EGL context remains
         // alive, so deleting only this surface preserves all K192 GL objects.
@@ -718,25 +732,6 @@ int32_t input(android_app* app, AInputEvent* event) {
 }
 
 // TANDEM_K023_COMPLETE
-struct HudButton {
-    float x,y,r;
-    uint16_t mask;
-    const char* label;
-    float touch_scale = 1.5f;
-};
-
-static constexpr HudButton hud_buttons[] = {
-    {0.8600f,0.7600f,0.0845f,PAD_A,"A"},
-    {0.7827f,0.7600f,0.0650f,PAD_B,"B"},
-    {0.8550f,0.4500f,0.065f,PAD_X,"X"},
-    {0.82f,0.12f,0.035f,PAD_Z,"Z"},
-    {0.09f,0.12f,0.045f,PAD_L,"L"},
-    {0.20f,0.12f,0.040f,PAD_Y,"Y",1.0f},
-    {0.91f,0.12f,0.045f,PAD_R,"R"},
-    {0.50f,0.87f,0.040f,PAD_START,"START"}
-};
-
-
 static GLuint hud_program=0,hud_vao=0,hud_vbo=0;
 static GLint hud_color=-1;
 static bool hud_failed=false;
@@ -809,68 +804,9 @@ static void hud_emit(const float* v,int count,GLenum mode) {
     glDrawArrays(mode,0,count);
 }
 
-static void hud_shape(float x, float y, float r, float w, float h,
-                      uint16_t button = 0, bool octagon = false) {
-    constexpr int segments = 32;
-    const float scale = std::min(w, h);
-    const float scale_x = 2 * r * scale / w;
-    const float scale_y = 2 * r * scale / h;
-    float vertices[(segments + 2) * 2]{};
-    vertices[0] = 2 * x - 1;
-    vertices[1] = 1 - 2 * y;
-    const int sides = octagon ? 8 : segments;
-    const bool shoulder = button == PAD_L || button == PAD_R;
-    const float angle_range = shoulder ? 3.14159265f : 6.28318531f;
-    for (int i = 0; i <= sides; ++i) {
-        const float angle = (shoulder ? 3.14159265f : 0.39269908f * octagon) +
-            angle_range * (i % (shoulder ? sides + 1 : sides)) / sides;
-        float px = std::cos(angle);
-        float py = std::sin(angle);
-        switch (button) {
-        case PAD_L:
-        case PAD_R: {
-            px *= 1.36f;
-            py = 0.36f + py * 1.26f;
-            const float tilt = button == PAD_L ? -0.39f : 0.39f;
-            const float rotated_x = px * std::cos(tilt) - py * std::sin(tilt);
-            py = px * std::sin(tilt) + py * std::cos(tilt);
-            px = rotated_x;
-            break;
-        }
-        case PAD_Z:
-            px = px * 0.68f + std::copysign(0.62f, px);
-            py *= 0.68f;
-            break;
-        case PAD_X:
-            px = px * 0.63f + 0.29f * (0.5f - py * py);
-            py *= 1.13f;
-            break;
-        case PAD_Y:
-            py = py * 0.61f + 0.26f * (px * px - 0.5f);
-            break;
-        }
-        vertices[(i + 1) * 2] = vertices[0] + px * scale_x;
-        vertices[(i + 1) * 2 + 1] = vertices[1] - py * scale_y;
-    }
-    if (shoulder) {
-        // The straight segment between the ends of the arc closes the shoulder.
-        vertices[0] = vertices[2];
-        vertices[1] = vertices[3];
-    }
-    hud_emit(vertices, sides + 2, GL_TRIANGLE_FAN);
-}
-
 static std::string_view hud_glyph(char c) {
     switch(c) {
-        case 'A': return "011101000110001111111000110001";
-        case 'B': return "111101000110001111101000111110";
-        case 'X': return "10001100010101000100010101000110001";
-        case 'Z': return "111110000100010001000100011111";
-        case 'L': return "100001000010000100001000011111";
-        case 'Y': return "10001100010101000100001000010000100";
-        case 'R': return "111101000110001111101010010001";
         case 'S': return "011111000010000011100000111110";
-        case 'T': return "111110010000100001000010000100";
         case '0': return "01110100011001110101110011000101110";
         case '1': return "00100011000010000100001000010001110";
         case '2': return "01110100010000100010001000100011111";
@@ -947,11 +883,6 @@ static void hud_draw_fps(EGLint w, EGLint h) {
     hud_emit(text.data(), text.size() / 2, GL_TRIANGLES);
 }
 
-// TANDEM_K033_LAYOUT
-// TANDEM_K031_MOVING_STICK
-static float hud_stick_x = 0.18f;
-static float hud_stick_y = 0.76f;
-
 static void hud_draw() {
     if(!ready || hud_failed) return;
 
@@ -1010,35 +941,10 @@ static void hud_draw() {
     glBindVertexArray(hud_vao);
     glBindBuffer(GL_ARRAY_BUFFER,hud_vbo);
 
-    if (!hide_touch_controls) {
-        static std::array<std::vector<float>, std::size(hud_buttons)> label_vertices;
-        static EGLint label_width = 0, label_height = 0;
-        if (label_width != w || label_height != h) {
-            for (size_t i = 0; i < std::size(hud_buttons); ++i) {
-                const auto& button = hud_buttons[i];
-                const float unit = (button.mask == PAD_START ? 0.0022f : 0.0038f) * std::min(w, h);
-                hud_text_vertices(label_vertices[i], button.label, button.x, button.y, unit, w, h);
-            }
-            label_width = w;
-            label_height = h;
-        }
-
-        for (size_t i = 0; i < std::size(hud_buttons); ++i) {
-            const auto& b = hud_buttons[i];
-            glUniform4f(hud_color, 0.72f, 0.72f, 0.72f, 0.80f);
-            hud_shape(b.x, b.y, b.r, w, h, b.mask);
-            glUniform4f(hud_color, 0.035f, 0.035f, 0.035f, 1);
-            const auto& label = label_vertices[i];
-            if (!label.empty()) hud_emit(label.data(), label.size() / 2, GL_TRIANGLES);
-        }
-
-        glUniform4f(hud_color, 0.39f, 0.39f, 0.39f, 0.81f);
-        hud_shape(0.18f, 0.76f, 0.128f, w, h, 0, true);
-        glUniform4f(hud_color, 0.12f, 0.12f, 0.12f, 0.86f);
-        hud_shape(0.18f, 0.76f, 0.092f, w, h);
-        glUniform4f(hud_color, 0.78f, 0.78f, 0.78f, 0.86f);
-        hud_shape(hud_stick_x, hud_stick_y, 0.0525f, w, h);
-    }
+    if (!hide_touch_controls) touch_controls::painter.draw(float(w), float(h));
+    glUseProgram(hud_program);
+    glBindVertexArray(hud_vao);
+    glBindBuffer(GL_ARRAY_BUFFER,hud_vbo);
     hud_draw_fps(w, h);
 
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER,previous_fbo);
@@ -1076,54 +982,8 @@ PadState touch_pad() {
     float w = float(width);
     float h = float(height);
 
-    hud_stick_x = 0.18f;
-    hud_stick_y = 0.76f;
-
-    for (const auto& t : touches) {
-        if (t.id < 0) continue;
-
-        float x = t.x / w;
-        float y = t.y / h;
-
-        // Controles alinhados ao layout K021.
-        if (x < 0.40f && y > 0.50f) {
-            const float visual_radius = 0.075f * std::min(w,h);
-            float vx = t.x - 0.18f*w;
-            float vy = t.y - 0.76f*h;
-            float distance = std::sqrt(vx*vx + vy*vy);
-
-            if (distance > visual_radius && distance > 0.0f) {
-                vx *= visual_radius / distance;
-                vy *= visual_radius / distance;
-            }
-
-            hud_stick_x = (0.18f*w + vx)/w;
-            hud_stick_y = (0.76f*h + vy)/h;
-
-            float dx = (x - 0.18f) / 0.085f;
-            float dy = (0.76f - y) / 0.085f;
-
-            dx = std::clamp(dx, -1.0f, 1.0f);
-            dy = std::clamp(dy, -1.0f, 1.0f);
-
-            if (std::fabs(dx) < 0.12f) dx = 0;
-            if (std::fabs(dy) < 0.12f) dy = 0;
-
-            pad.stick_x = uint8_t(128 + dx * 127);
-            pad.stick_y = uint8_t(128 + dy * 127);
-        }
-
-        for (const auto& b : hud_buttons) {
-            float dx = (x - b.x) * w;
-            float dy = (y - b.y) * h;
-            float r = b.r * std::min(w, h) * b.touch_scale;
-
-            if (dx * dx + dy * dy <= r * r)
-                pad.buttons |= b.mask;
-        }
-
-    }
-
+    touch_controls::painter.touch_side = std::min(w, h);
+    touch_controls::apply(touches, w, h, pad);
     return pad;
 }
 
@@ -1224,7 +1084,10 @@ void android_main(android_app* app) {
 #endif
 
     const std::string files = app->activity->internalDataPath;
+    setenv("GCN_STALLS", "1", 0);
     open_journal(files);
+    performance::start();
+    touch_controls::load(files);
     plat_install_crash_handlers(on_interrupt, on_fault);
     std::string game_error;
     if (!game_library_load((files + "/game.so").c_str(), game_error)) {
@@ -1376,11 +1239,24 @@ void android_main(android_app* app) {
             // complete current frame while the audio callback remains gated.
             (void)gx::take_batch(0);
         } else if(ready) {
-            if(auto batch=gx::take_batch(8)) {
+            const auto waiting = FrameClock::now();
+            auto batch=gx::take_batch(8);
+            frame_stats.wait_sum += std::chrono::duration<double, std::milli>(FrameClock::now() - waiting).count();
+            if(batch) {
                 const auto begin = FrameClock::now();
-                if (gx::render_execute(*batch)) {
+                performance::scene.store(unsigned(batch->user_state & 3), std::memory_order_relaxed);
+                for (const auto& command : batch->cmds) {
+                    frame_stats.draws += command.type == gx::CmdType::Draw;
+                    frame_stats.copies += command.type == gx::CmdType::EfbCopy;
+                }
+                frame_stats.bytes += batch->packed.size();
+                gpu_timer.begin();
+                const bool presented = gx::render_execute(*batch);
+                if (!presented) gpu_timer.end();
+                if (presented) {
                     const auto rendered = FrameClock::now();
                     hud_draw();
+                    gpu_timer.end();
                     const auto hud_ready = FrameClock::now();
                     if (zink_transform_updates && egl_window) {
                         // Kopper's Vulkan swapchain can leave a rotation on

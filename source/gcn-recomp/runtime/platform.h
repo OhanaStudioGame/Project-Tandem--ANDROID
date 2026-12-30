@@ -33,6 +33,7 @@ void plat_relaunch(char** argv);
 void plat_game_scheduling();
 // Start a thread with a `stack_size`-byte stack (reserved, not committed).
 bool plat_thread_start(void* (*fn)(void*), void* arg, size_t stack_size);
+void plat_thread_name(const char* name);
 // Terminate the calling thread. Used when the process is shutting down, so skipping
 // destructor/unwind cleanup is intentional.
 [[noreturn]] void plat_thread_exit();

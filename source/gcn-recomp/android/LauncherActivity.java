@@ -180,6 +180,9 @@ public final class LauncherActivity extends Activity {
         panel.addView(fill, row(10));
         showFill();
 
+        panel.addView(tool(text("Touch buttons", "Boutons tactiles"),
+                view -> startActivity(new Intent(this, ControlsActivity.class))), row(8));
+
         LinearLayout tools = new LinearLayout(this);
         TextView background = tool(text("Wallpaper", "Fond d'écran"), view -> pick(PICK_BACKGROUND));
         tools.addView(background, tile(0));

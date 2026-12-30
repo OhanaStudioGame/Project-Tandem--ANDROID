@@ -65,6 +65,7 @@ static uint32_t ring_read(int16_t* dst, uint32_t frames) {
 }
 
 static void mixer_loop() {
+    pthread_setname_np(pthread_self(), "ohana-audio");
     std::array<int16_t, kMixBlockFrames * 2> block{};
     while (g_mixer_running.load(std::memory_order_acquire)) {
         if (g_paused.load(std::memory_order_acquire)) {

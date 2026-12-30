@@ -213,6 +213,7 @@ static void retire(HostThread* h) {
 }
 
 static void* host_thread_main(void* arg) {
+    plat_thread_name("ohana-guest");
     HostThread* self = (HostThread*)arg;
     t_self = self;
     Binding* b = wait_for_baton(self);
