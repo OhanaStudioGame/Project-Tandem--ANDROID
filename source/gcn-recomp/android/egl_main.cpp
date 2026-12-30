@@ -40,7 +40,6 @@ void audio_close();
 #include <filesystem>
 #ifdef GCN_ANDROID_EOS
 #include "../../src/eos_config.h"
-#include "../../src/cheats.h"
 #endif
 
 #include "runtime.h"
@@ -95,6 +94,7 @@ static void report_error(const std::string& root, const std::string& reason) {
 #include "gx/render_gl.h"
 #include "gx/gl.h"
 #include "touch_controls.h"
+#include "../../src/cheats.h"
 
 uint32_t boot_load(const char*);
 extern "C" void tandem_iso_selected(int fd, const char* display_name);
