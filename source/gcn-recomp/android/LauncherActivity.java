@@ -55,7 +55,6 @@ public final class LauncherActivity extends Activity {
     private static final int PICK_PACK_FOLDER = 6;
     private static final int BACKGROUND_SIDE = 3200;
     private static final String DISC = "GM4P01";
-    private static final int[] ITEMS = {-1, 5, 18, 12, 6, 0, 17, 1, 2, 19, 13, 3, 4, 15, 8, 7, 21, 11, 14, 10};
 
     private static final int INK = Color.rgb(30, 20, 80);
     private static final int GOLD = Color.rgb(255, 200, 48);
@@ -361,42 +360,18 @@ public final class LauncherActivity extends Activity {
         }
     }
 
-    private String itemName(int kind) {
-        switch (kind) {
-            case 0: return text("Green shell", "Carapace verte");
-            case 1: return text("Bowser's shell", "Carapace de Bowser");
-            case 2: return text("Red shell", "Carapace rouge");
-            case 3: return text("Banana", "Banane");
-            case 4: return text("Giant banana", "Banane géante");
-            case 5: return text("Mushroom", "Champignon");
-            case 6: return text("Star", "Étoile");
-            case 7: return text("Chain Chomp", "Chomp");
-            case 8: return text("Bob-omb", "Bob-omb");
-            case 10: return text("Lightning", "Éclair");
-            case 11: return text("Yoshi egg", "Œuf de Yoshi");
-            case 12: return text("Golden mushroom", "Champignon doré");
-            case 13: return text("Spiny shell", "Carapace à épines");
-            case 14: return text("Heart", "Cœur");
-            case 15: return text("Fake item box", "Fausse boîte");
-            case 17: return text("Triple green shells", "Trois carapaces vertes");
-            case 18: return text("Triple mushrooms", "Trois champignons");
-            case 19: return text("Triple red shells", "Trois carapaces rouges");
-            case 21: return text("Fireballs", "Boules de feu");
-            default: return text("Random (normal)", "Au hasard (normal)");
-        }
-    }
-
     private void chooseItem() {
-        String[] names = new String[ITEMS.length];
+        String[] names = new String[Items.ORDER.length + 1];
         int now = 0;
-        for (int i = 0; i < ITEMS.length; i++) {
-            names[i] = itemName(ITEMS[i]);
-            if (ITEMS[i] == preferences().getInt("cheat_item", -1)) now = i;
+        for (int i = 0; i < names.length; i++) {
+            int kind = i == 0 ? -1 : Items.ORDER[i - 1];
+            names[i] = Items.name(kind);
+            if (kind == preferences().getInt("cheat_item", -1)) now = i;
         }
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle(text("Item in the boxes", "Objet dans les boîtes"))
                 .setSingleChoiceItems(names, now, (dialog, choice) -> {
-                    preferences().edit().putInt("cheat_item", ITEMS[choice]).commit();
+                    preferences().edit().putInt("cheat_item", choice == 0 ? -1 : Items.ORDER[choice - 1]).commit();
                     showSettings();
                     dialog.dismiss();
                 })
@@ -434,7 +409,7 @@ public final class LauncherActivity extends Activity {
         unlock.value.setText(on ? text("Yes", "Oui") : text("No", "Non"));
         unlock.value.setTextColor(on ? MINT : GOLD);
         int kind = preferences().getInt("cheat_item", -1);
-        item.value.setText(itemName(kind));
+        item.value.setText(Items.name(kind));
         item.value.setTextColor(kind >= 0 ? MINT : GOLD);
         boolean refill = preferences().getBoolean("cheat_endless", false);
         endless.value.setText(refill ? text("Yes", "Oui") : text("No", "Non"));

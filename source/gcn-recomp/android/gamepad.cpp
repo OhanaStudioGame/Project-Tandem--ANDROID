@@ -23,6 +23,7 @@ struct Controller {
 std::mutex controllers_mutex;
 std::map<int, Controller> controllers;
 int active_device = -1;
+bool item_pressed = false;
 
 constexpr std::array<int, 12> axes = {
     AMOTION_EVENT_AXIS_X, AMOTION_EVENT_AXIS_Y, AMOTION_EVENT_AXIS_Z,
@@ -112,6 +113,13 @@ Java_com_ethannicholas_mkdd_TandemActivity_nativeGamepadChanged(JNIEnv*, jclass,
     if (active_device == id) active_device = -1;
 }
 
+bool android_gamepad_take_item() {
+    std::lock_guard<std::mutex> lock(controllers_mutex);
+    const bool taken = item_pressed;
+    item_pressed = false;
+    return taken;
+}
+
 void android_gamepad_clear() {
     std::lock_guard<std::mutex> lock(controllers_mutex);
     for (auto& [id, pad] : controllers) {
@@ -130,6 +138,14 @@ bool android_gamepad_event(ANativeActivity* activity, const AInputEvent* event) 
 
     if (type == AINPUT_EVENT_TYPE_KEY &&
         (from(AINPUT_SOURCE_GAMEPAD) || from(AINPUT_SOURCE_DPAD) || joystick)) {
+        if (AKeyEvent_getKeyCode(event) == AKEYCODE_BUTTON_THUMBR) {
+            std::lock_guard<std::mutex> lock(controllers_mutex);
+            if (AKeyEvent_getAction(event) == AKEY_EVENT_ACTION_DOWN && AKeyEvent_getRepeatCount(event) == 0) {
+                item_pressed = true;
+                active_device = id;
+            }
+            return true;
+        }
         for (size_t i = 0; i < std::size(buttons); ++i) {
             if (AKeyEvent_getKeyCode(event) != buttons[i].code) continue;
             std::lock_guard<std::mutex> lock(controllers_mutex);

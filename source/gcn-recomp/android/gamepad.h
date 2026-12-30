@@ -8,3 +8,4 @@
 bool android_gamepad_event(ANativeActivity* activity, const AInputEvent* event);
 void android_gamepad_merge(PadState& pad);
 void android_gamepad_clear();
+bool android_gamepad_take_item();

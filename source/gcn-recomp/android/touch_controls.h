@@ -18,8 +18,10 @@ struct Control {
     float reach;
 };
 
-constexpr int kStick = 8, kKnob = 9, kCount = 9;
-constexpr int kCell = 288, kColumns = 5, kRows = 4;
+constexpr int kStick = 8, kKnob = 9, kItem = 9, kItemCell = 20, kCount = 10;
+constexpr int kCell = 288, kColumns = 5, kRows = 5;
+constexpr int kNameWidth = 480, kNameHeight = 96, kNameColumns = 3, kNameRows = 8;
+constexpr int kAtlasWidth = kCell * kColumns, kAtlasHeight = kCell * kRows + kNameHeight * kNameRows;
 constexpr float kReach = 1.42f, kKnobSize = 0.46f;
 
 inline Control controls[kCount] = {
@@ -27,12 +29,14 @@ inline Control controls[kCount] = {
     {.855f, .450f, .065f, PAD_X, 1.5f},  {.200f, .120f, .055f, PAD_Y, 1.2f},
     {.820f, .120f, .050f, PAD_Z, 1.35f}, {.090f, .120f, .062f, PAD_L, 1.45f},
     {.910f, .120f, .062f, PAD_R, 1.45f}, {.500f, .870f, .050f, PAD_START, 1.5f},
-    {.180f, .760f, .128f, 0, 2.0f}};
+    {.180f, .760f, .128f, 0, 2.0f},      {.300f, .120f, .050f, 0, 1.5f}};
 inline float opacity = 0.8f;
 inline std::string atlas_path;
 inline uint16_t pressed = 0;
 inline int stick_finger = -1;
 inline float knob_x = 0, knob_y = 0;
+inline bool item_shown = false, item_down = false;
+inline int item_taps = 0, item_name = -1;
 
 inline void load(const std::string& files) {
     atlas_path = files + "/touch-buttons.rgba";
@@ -60,7 +64,9 @@ void apply(const Touches& touches, float w, float h, PadState& pad) {
     bool held = false;
     for (const auto& touch : touches) held |= touch.id >= 0 && touch.id == stick_finger;
     if (!held) stick_finger = -1;
+    const bool item_was_down = item_down;
     pressed = 0;
+    item_down = false;
     knob_x = knob_y = 0;
     for (const auto& touch : touches) {
         if (touch.id < 0) continue;
@@ -71,6 +77,12 @@ void apply(const Touches& touches, float w, float h, PadState& pad) {
                 const float reach = control.r * side * control.reach;
                 if (std::hypot(touch.x - control.x * w, touch.y - control.y * h) <= reach) mask |= control.mask;
             }
+        const Control& item = controls[kItem];
+        if (item_shown && !mask && touch.id != stick_finger &&
+            std::hypot(touch.x - item.x * w, touch.y - item.y * h) <= item.r * side * item.reach) {
+            item_down = true;
+            continue;
+        }
         const float vx = touch.x - stick.x * w, vy = touch.y - stick.y * h;
         if (stick_finger < 0 && !mask && std::hypot(vx, vy) <= stick.r * side * stick.reach) stick_finger = touch.id;
         if (touch.id != stick_finger) {
@@ -89,6 +101,7 @@ void apply(const Touches& touches, float w, float h, PadState& pad) {
         pad.stick_y = uint8_t(128 + dy * 127);
     }
     pad.buttons |= pressed;
+    if (item_down && !item_was_down) ++item_taps;
 }
 
 class Painter {
@@ -104,7 +117,7 @@ class Painter {
     }
 
     bool load_texture() {
-        std::vector<uint8_t> pixels(size_t(kCell) * kColumns * kCell * kRows * 4);
+        std::vector<uint8_t> pixels(size_t(kAtlasWidth) * kAtlasHeight * 4);
         FILE* file = fopen(atlas_path.c_str(), "rb");
         const bool complete = file && fread(pixels.data(), 1, pixels.size(), file) == pixels.size();
         if (file) fclose(file);
@@ -130,7 +143,7 @@ class Painter {
         glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
         glGenTextures(1, &texture);
         glBindTexture(GL_TEXTURE_2D, texture);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kCell * kColumns, kCell * kRows, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kAtlasWidth, kAtlasHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 2);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -178,7 +191,7 @@ void main() { color = texture(buttons, uv) * alpha; }
     }
 
 public:
-    void draw(float w, float h) {
+    void draw(float w, float h, bool buttons) {
         GLint active = 0, bound = 0, sampler = 0;
         glGetIntegerv(GL_ACTIVE_TEXTURE, &active);
         glActiveTexture(GL_TEXTURE0);
@@ -190,23 +203,38 @@ public:
         }
         if (usable) {
             std::vector<float> corners;
-            corners.reserve(10 * 24);
+            corners.reserve(12 * 24);
             const float side = std::min(w, h);
             const auto add = [&](int cell, float x, float y, float r) {
                 const float half = r * side * kReach;
                 const float left = 2 * (x - half) / w - 1, right = 2 * (x + half) / w - 1;
                 const float top = 1 - 2 * (y - half) / h, bottom = 1 - 2 * (y + half) / h;
-                const float u = float(cell % kColumns) / kColumns, v = float(cell / kColumns) / kRows;
-                const float u1 = u + 1.0f / kColumns, v1 = v + 1.0f / kRows;
+                const float u = float(cell % kColumns) / kColumns, v = float(cell / kColumns * kCell) / kAtlasHeight;
+                const float u1 = u + 1.0f / kColumns, v1 = v + float(kCell) / kAtlasHeight;
                 corners.insert(corners.end(), {left, top, u, v, right, top, u1, v, left, bottom, u, v1,
                                                right, top, u1, v, right, bottom, u1, v1, left, bottom, u, v1});
             };
             const Control& stick = controls[kStick];
-            add(kStick, stick.x * w, stick.y * h, stick.r);
-            add(kKnob + (stick_finger >= 0 ? 10 : 0), stick.x * w + knob_x * side / touch_side,
-                stick.y * h + knob_y * side / touch_side, stick.r * kKnobSize);
-            for (int i = kStick - 1; i >= 0; --i)
-                add(i + (pressed & controls[i].mask ? 10 : 0), controls[i].x * w, controls[i].y * h, controls[i].r);
+            if (buttons) {
+                add(kStick, stick.x * w, stick.y * h, stick.r);
+                add(kKnob + (stick_finger >= 0 ? 10 : 0), stick.x * w + knob_x * side / touch_side,
+                    stick.y * h + knob_y * side / touch_side, stick.r * kKnobSize);
+                if (item_shown)
+                    add(kItemCell + (item_down ? 1 : 0), controls[kItem].x * w, controls[kItem].y * h, controls[kItem].r);
+                for (int i = kStick - 1; i >= 0; --i)
+                    add(i + (pressed & controls[i].mask ? 10 : 0), controls[i].x * w, controls[i].y * h, controls[i].r);
+            }
+            const GLsizei button_corners = GLsizei(corners.size() / 4);
+            if (item_name >= 0 && item_name < kNameColumns * kNameRows) {
+                const float half = 0.25f * side, high = half * kNameHeight / kNameWidth;
+                const float left = -2 * half / w, right = 2 * half / w;
+                const float top = 1 - 2 * (0.27f * h - high) / h, bottom = 1 - 2 * (0.27f * h + high) / h;
+                const float u = float(item_name % kNameColumns) / kNameColumns, u1 = u + 1.0f / kNameColumns;
+                const float v = float(kCell * kRows + item_name / kNameColumns * kNameHeight) / kAtlasHeight;
+                const float v1 = v + float(kNameHeight) / kAtlasHeight;
+                corners.insert(corners.end(), {left, top, u, v, right, top, u1, v, left, bottom, u, v1,
+                                               right, top, u1, v, right, bottom, u1, v1, left, bottom, u, v1});
+            }
             glUseProgram(program);
             glUniform1f(alpha, opacity);
             glBindVertexArray(vao);
@@ -215,7 +243,11 @@ public:
             glBindTexture(GL_TEXTURE_2D, texture);
             glBindSampler(0, 0);
             glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-            glDrawArrays(GL_TRIANGLES, 0, GLsizei(corners.size() / 4));
+            if (button_corners) glDrawArrays(GL_TRIANGLES, 0, button_corners);
+            if (GLsizei(corners.size() / 4) > button_corners) {
+                glUniform1f(alpha, 1.0f);
+                glDrawArrays(GL_TRIANGLES, button_corners, GLsizei(corners.size() / 4) - button_corners);
+            }
             glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         }
         glBindTexture(GL_TEXTURE_2D, bound);

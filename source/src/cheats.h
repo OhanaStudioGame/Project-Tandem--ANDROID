@@ -10,7 +10,9 @@ struct CheatOptions {
 };
 
 struct Race;
-void cheats_step(const CheatOptions& options, const Race& race);
+void cheats_step(CheatOptions& options, const Race& race);
 void cheats_frame(const Race& race);
+void cheats_next_item();
+unsigned cheats_notice(int& kind);
 
 }  // namespace mkdd

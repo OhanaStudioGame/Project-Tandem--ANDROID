@@ -19,39 +19,47 @@ import java.util.Locale;
 
 final class TouchButtons {
     static final int STICK = 8;
-    static final int COUNT = 9;
+    static final int ITEM = 9;
+    static final int COUNT = 10;
     static final int KNOB = 9;
+    static final int ITEM_ART = 10;
     static final int STYLES = 3;
     static final int CELL = 288;
     static final int COLUMNS = 5;
-    static final int ROWS = 4;
+    static final int ROWS = 5;
+    static final int NAME_WIDTH = 480;
+    static final int NAME_HEIGHT = 96;
+    static final int NAME_COLUMNS = 3;
+    static final int NAME_ROWS = 8;
     static final float REACH = 1.42f;
     static final float KNOB_SIZE = .46f;
 
-    private static final String[] LABELS = {"A", "B", "X", "Y", "Z", "L", "R", "START", "", ""};
+    private static final String[] LABELS = {"A", "B", "X", "Y", "Z", "L", "R", "START", "", "", Items.button()};
     private static final float[][] DEFAULTS = {
             {.860f, .760f, .0845f}, {.7827f, .760f, .065f}, {.855f, .450f, .065f}, {.200f, .120f, .055f},
             {.820f, .120f, .050f}, {.090f, .120f, .062f}, {.910f, .120f, .062f}, {.500f, .870f, .050f},
-            {.180f, .760f, .128f}};
+            {.180f, .760f, .128f}, {.300f, .120f, .050f}};
     private static final int[] COLORS = {
             Color.rgb(34, 190, 108), Color.rgb(232, 54, 72), Color.rgb(255, 160, 30), Color.rgb(36, 152, 246),
             Color.rgb(132, 82, 236), Color.rgb(96, 112, 160), Color.rgb(96, 112, 160), Color.rgb(236, 92, 164),
-            Color.rgb(44, 34, 96), Color.rgb(255, 196, 44)};
+            Color.rgb(44, 34, 96), Color.rgb(255, 196, 44), Color.rgb(16, 170, 180)};
 
     final float[] x = new float[COUNT];
     final float[] y = new float[COUNT];
     final float[] size = new float[COUNT];
     int opacity;
     int style;
+    final boolean item;
 
     TouchButtons(SharedPreferences preferences) {
+        item = preferences.getInt("cheat_item", -1) >= 0 || preferences.getBoolean("cheat_endless", false);
         reset();
         String saved = preferences.getString("touch_layout", null);
         if (saved != null) {
             try {
                 String[] items = saved.split(";");
-                if (items.length == COUNT)
-                    for (int i = 0; i < COUNT; i++) {
+                if (items.length >= ITEM && items.length <= COUNT)
+                    for (int i = 0; i < items.length; i++) {
                         String[] parts = items[i].split(",");
                         x[i] = clamp(Float.parseFloat(parts[0]), 0, 1);
                         y[i] = clamp(Float.parseFloat(parts[1]), 0, 1);
@@ -99,17 +107,52 @@ final class TouchButtons {
     }
 
     void writeAtlas(File file) throws IOException {
-        Bitmap bitmap = Bitmap.createBitmap(CELL * COLUMNS, CELL * ROWS, Bitmap.Config.ARGB_8888);
+        Bitmap bitmap = Bitmap.createBitmap(CELL * COLUMNS, CELL * ROWS + NAME_HEIGHT * NAME_ROWS, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bitmap);
-        for (int i = 0; i < COLUMNS * ROWS; i++)
-            draw(canvas, i % (KNOB + 1), (i % COLUMNS + .5f) * CELL, (i / COLUMNS + .5f) * CELL,
-                    CELL / 2f / REACH, i > KNOB, style);
+        for (int i = 0; i < 22; i++) {
+            boolean down = i < 20 ? i > KNOB : i == 21;
+            draw(canvas, i < 20 ? i % 10 : ITEM_ART, (i % COLUMNS + .5f) * CELL, (i / COLUMNS + .5f) * CELL,
+                    CELL / 2f / REACH, down, style);
+        }
+        for (int kind : Items.ORDER)
+            name(canvas, Items.name(kind), (kind % NAME_COLUMNS + .5f) * NAME_WIDTH,
+                    CELL * ROWS + (kind / NAME_COLUMNS + .5f) * NAME_HEIGHT);
         ByteBuffer pixels = ByteBuffer.allocate(bitmap.getByteCount());
         bitmap.copyPixelsToBuffer(pixels);
         bitmap.recycle();
         try (FileOutputStream output = new FileOutputStream(file)) {
             output.write(pixels.array());
         }
+    }
+
+    boolean visible(int id) {
+        return id != ITEM || item;
+    }
+
+    static int art(int id) {
+        return id == ITEM ? ITEM_ART : id;
+    }
+
+    private static void name(Canvas canvas, String text, float cx, float cy) {
+        Paint paint = fill(Color.WHITE);
+        paint.setTypeface(Typeface.create("sans-serif-black", Typeface.BOLD));
+        paint.setTextAlign(Paint.Align.CENTER);
+        float size = 44;
+        paint.setTextSize(size);
+        float width = paint.measureText(text);
+        if (width > NAME_WIDTH - 72) {
+            size *= (NAME_WIDTH - 72) / width;
+            paint.setTextSize(size);
+            width = NAME_WIDTH - 72;
+        }
+        float half = width / 2 + 28;
+        float high = NAME_HEIGHT / 2f - 10;
+        RectF box = new RectF(cx - half, cy - high, cx + half, cy + high);
+        Path pill = new Path();
+        pill.addRoundRect(box, high, high, Path.Direction.CW);
+        canvas.drawPath(pill, fill(Color.rgb(26, 18, 66)));
+        canvas.drawPath(pill, line(Color.rgb(255, 200, 48), 4));
+        canvas.drawText(text, cx, cy + size * .355f, paint);
     }
 
     private static int mix(int from, int to, float amount) {
@@ -131,7 +174,7 @@ final class TouchButtons {
         } else if (id == 4) {
             width = 1.24f;
             height = .74f;
-        } else if (id == 7) {
+        } else if (id == 7 || id == ITEM_ART) {
             width = 1.30f;
             height = .62f;
         }
@@ -159,7 +202,7 @@ final class TouchButtons {
 
     private static void label(Canvas canvas, int id, float cx, float cy, float r, int color, int outline) {
         if (LABELS[id].isEmpty()) return;
-        float text = r * (id == 7 ? .56f : id == 4 || id == 5 || id == 6 ? .95f : 1.12f);
+        float text = r * (id == 7 || id == ITEM_ART ? .56f : id == 4 || id == 5 || id == 6 ? .95f : 1.12f);
         Paint paint = fill(color);
         paint.setTypeface(Typeface.create("sans-serif-black", Typeface.BOLD));
         paint.setTextAlign(Paint.Align.CENTER);
@@ -207,9 +250,9 @@ final class TouchButtons {
             paint.setShader(new LinearGradient(cx, cy - r, cx, cy + r, top, bottom, Shader.TileMode.CLAMP));
             canvas.drawPath(body, paint);
             canvas.drawPath(shape(id, cx, cy, r * .95f), line(Color.WHITE, r * .10f));
-            boolean wide = id >= 4 && id <= 7;
+            boolean wide = id >= 4 && id <= 7 || id == ITEM_ART;
             float half = r * (wide ? .80f : .56f);
-            float high = r * (id == 7 ? .46f : wide ? .58f : .74f);
+            float high = r * (id == 7 || id == ITEM_ART ? .46f : wide ? .58f : .74f);
             RectF shine = new RectF(cx - half, cy - high, cx + half, cy - high + r * (wide ? .26f : .40f));
             canvas.drawOval(shine, fill(Color.argb(82, 255, 255, 255)));
             label(canvas, id, cx, cy, r, Color.WHITE, fade(mix(color, Color.BLACK, .62f), 235));

@@ -26,7 +26,7 @@ import java.util.Locale;
 
 public final class ControlsActivity extends Activity {
     private static final int GOLD = Color.rgb(255, 200, 48);
-    private static final String[] NAMES = {"A", "B", "X", "Y", "Z", "L", "R", "START"};
+    private static final String[] NAMES = {"A", "B", "X", "Y", "Z", "L", "R", "START", "", Items.button()};
 
     private TouchButtons buttons;
     private Pad pad;
@@ -70,10 +70,11 @@ public final class ControlsActivity extends Activity {
         protected void onDraw(Canvas canvas) {
             int layer = canvas.saveLayerAlpha(0, 0, getWidth(), getHeight(), Math.round(buttons.opacity * 2.55f));
             for (int i = TouchButtons.COUNT - 1; i >= 0; i--) {
+                if (!buttons.visible(i)) continue;
                 float x = buttons.x[i] * getWidth();
                 float y = buttons.y[i] * getHeight();
                 float r = buttons.radius(i) * side();
-                TouchButtons.draw(canvas, i, x, y, r, false, buttons.style);
+                TouchButtons.draw(canvas, TouchButtons.art(i), x, y, r, false, buttons.style);
                 if (i == TouchButtons.STICK)
                     TouchButtons.draw(canvas, TouchButtons.KNOB, x, y, r * TouchButtons.KNOB_SIZE, false, buttons.style);
             }
@@ -89,6 +90,7 @@ public final class ControlsActivity extends Activity {
                 int best = -1;
                 float nearest = Float.MAX_VALUE;
                 for (int i = 0; i < TouchButtons.COUNT; i++) {
+                    if (!buttons.visible(i)) continue;
                     float dx = event.getX() - buttons.x[i] * getWidth();
                     float dy = event.getY() - buttons.y[i] * getHeight();
                     float distance = (float) Math.hypot(dx, dy);

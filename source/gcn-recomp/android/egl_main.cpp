@@ -40,6 +40,7 @@ void audio_close();
 #include <filesystem>
 #ifdef GCN_ANDROID_EOS
 #include "../../src/eos_config.h"
+#include "../../src/cheats.h"
 #endif
 
 #include "runtime.h"
@@ -955,7 +956,8 @@ static void hud_draw() {
     glBindVertexArray(hud_vao);
     glBindBuffer(GL_ARRAY_BUFFER,hud_vbo);
 
-    if (!hide_touch_controls) touch_controls::painter.draw(float(w), float(h));
+    if (!hide_touch_controls || touch_controls::item_name >= 0)
+        touch_controls::painter.draw(float(w), float(h), !hide_touch_controls);
     glUseProgram(hud_program);
     glBindVertexArray(hud_vao);
     glBindBuffer(GL_ARRAY_BUFFER,hud_vbo);
@@ -978,6 +980,34 @@ static void hud_draw() {
     if(scissor) glEnable(GL_SCISSOR_TEST); else glDisable(GL_SCISSOR_TEST);
     if(cull) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE);
     if(stencil) glEnable(GL_STENCIL_TEST); else glDisable(GL_STENCIL_TEST);
+}
+
+void update_item_button() {
+    static const bool enabled = [] {
+        const char* item = getenv("OHANA_ITEM");
+        const char* endless = getenv("OHANA_ENDLESS");
+        return (item && atoi(item) >= 0) || (endless && *endless == '1');
+    }();
+    static int taps = 0;
+    static unsigned notice = 0;
+    static FrameClock::time_point shown;
+    if (!enabled) return;
+    touch_controls::item_shown = (performance::scene.load(std::memory_order_relaxed) & 2) != 0;
+    if (!touch_controls::item_shown) touch_controls::item_down = false;
+    const bool clicked = android_gamepad_take_item();
+    const bool pressed = clicked || taps != touch_controls::item_taps;
+    taps = touch_controls::item_taps;
+    if (pressed && touch_controls::item_shown) mkdd::cheats_next_item();
+    int kind = -1;
+    const unsigned latest = mkdd::cheats_notice(kind);
+    const auto now = FrameClock::now();
+    if (latest != notice) {
+        notice = latest;
+        shown = now;
+        touch_controls::item_name = kind;
+    }
+    if (touch_controls::item_name >= 0 && (!touch_controls::item_shown || now - shown > std::chrono::milliseconds(1800)))
+        touch_controls::item_name = -1;
 }
 
 PadState touch_pad() {
@@ -1256,6 +1286,7 @@ void android_main(android_app* app) {
 
         update_touch_visibility();
         PadState pad = touch_pad();
+        update_item_button();
         if (!game_paused) android_gamepad_merge(pad);
         pad_set_state(0, pad);
         if (game_paused) {
