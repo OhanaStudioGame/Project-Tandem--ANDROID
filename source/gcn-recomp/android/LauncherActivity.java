@@ -6,7 +6,10 @@ import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
+import android.graphics.ImageDecoder;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
@@ -42,6 +45,8 @@ public final class LauncherActivity extends Activity {
     private static final int PICK_GAME = 1;
     private static final int PICK_ISO = 2;
     private static final int SAVE_LOG = 3;
+    private static final int PICK_BACKGROUND = 4;
+    private static final int BACKGROUND_SIDE = 3200;
     private static final String DISC = "GM4P01";
 
     private static final int INK = Color.rgb(30, 20, 80);
@@ -53,6 +58,10 @@ public final class LauncherActivity extends Activity {
     private TextView message;
     private TextView play;
     private TextView log;
+    private TextView restore;
+    private ImageView scene;
+    private Bitmap wallpaper;
+    private int wallpaperRequest;
     private String notice = "";
     private boolean copying;
 
@@ -115,6 +124,7 @@ public final class LauncherActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         build();
+        loadWallpaper();
     }
 
     @Override
@@ -128,8 +138,7 @@ public final class LauncherActivity extends Activity {
         boolean wide = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(INK);
-        ImageView scene = new ImageView(this);
-        scene.setImageResource(drawable("launcher_scene"));
+        scene = new ImageView(this);
         scene.setScaleType(ImageView.ScaleType.CENTER_CROP);
         scene.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         root.addView(scene, new FrameLayout.LayoutParams(-1, -1));
@@ -163,15 +172,15 @@ public final class LauncherActivity extends Activity {
         play.setOnClickListener(view -> startActivity(new Intent(this, TandemActivity.class)));
         panel.addView(play, row(14));
 
-        log = label(15, Color.WHITE);
-        log.setText(text("Save the log", "Enregistrer le journal"));
-        log.setGravity(Gravity.CENTER);
-        log.setMinHeight(dp(48));
-        log.setAccessibilityDelegate(new ButtonRole());
-        log.setBackground(new RippleDrawable(ColorStateList.valueOf(Color.argb(70, 255, 255, 255)),
-                surface(Color.argb(150, 30, 20, 72), 14, 0), null));
-        log.setOnClickListener(view -> saveLog());
-        panel.addView(log, row(10));
+        LinearLayout tools = new LinearLayout(this);
+        TextView background = tool(text("Wallpaper", "Fond d'écran"), view -> pick(PICK_BACKGROUND));
+        tools.addView(background, tile(0));
+        restore = tool(text("Original", "D'origine"), view -> restoreWallpaper());
+        tools.addView(restore, tile(8));
+        log = tool(text("Log", "Journal"), view -> saveLog());
+        tools.addView(log, tile(8));
+        panel.addView(tools, row(10));
+        showWallpaper();
 
         LinearLayout page = new LinearLayout(this);
         page.setPadding(dp(20), dp(wide ? 12 : 28), dp(20), dp(12));
@@ -209,6 +218,96 @@ public final class LauncherActivity extends Activity {
         });
         root.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
         setContentView(root);
+    }
+
+    private TextView tool(String name, View.OnClickListener listener) {
+        TextView view = label(15, Color.WHITE);
+        view.setText(name);
+        view.setGravity(Gravity.CENTER);
+        view.setMinHeight(dp(48));
+        view.setPadding(dp(6), 0, dp(6), 0);
+        view.setAccessibilityDelegate(new ButtonRole());
+        view.setBackground(new RippleDrawable(ColorStateList.valueOf(Color.argb(70, 255, 255, 255)),
+                surface(Color.argb(190, 30, 20, 72), 14, 0), null));
+        view.setOnClickListener(listener);
+        return view;
+    }
+
+    private LinearLayout.LayoutParams tile(int start) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
+        params.setMarginStart(dp(start));
+        return params;
+    }
+
+    private File wallpaperFile() {
+        return new File(getFilesDir(), "launcher-background.jpg");
+    }
+
+    private void showWallpaper() {
+        if (wallpaper == null) scene.setImageResource(drawable("launcher_scene"));
+        else scene.setImageBitmap(wallpaper);
+        restore.setVisibility(wallpaper == null ? View.GONE : View.VISIBLE);
+    }
+
+    private void loadWallpaper() {
+        File file = wallpaperFile();
+        if (!file.isFile()) return;
+        int request = ++wallpaperRequest;
+        new Thread(() -> {
+            Bitmap bitmap = BitmapFactory.decodeFile(file.getPath());
+            runOnUiThread(() -> {
+                if (isDestroyed() || request != wallpaperRequest || bitmap == null) return;
+                wallpaper = bitmap;
+                showWallpaper();
+            });
+        }).start();
+    }
+
+    private void restoreWallpaper() {
+        wallpaperRequest++;
+        wallpaperFile().delete();
+        wallpaper = null;
+        notice("");
+        showWallpaper();
+    }
+
+    private void saveWallpaper(Uri uri) {
+        int request = ++wallpaperRequest;
+        new Thread(() -> {
+            Bitmap bitmap = null;
+            File part = new File(getFilesDir(), "launcher-background-" + request + ".part");
+            try {
+                bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(getContentResolver(), uri), (decoder, info, source) -> {
+                    decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                    int side = Math.max(info.getSize().getWidth(), info.getSize().getHeight());
+                    if (side > BACKGROUND_SIDE) {
+                        float scale = BACKGROUND_SIDE / (float) side;
+                        decoder.setTargetSize(Math.max(1, Math.round(info.getSize().getWidth() * scale)),
+                                Math.max(1, Math.round(info.getSize().getHeight() * scale)));
+                    }
+                });
+                try (FileOutputStream output = new FileOutputStream(part)) {
+                    if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 92, output)) throw new IOException("compress");
+                }
+            } catch (IOException | RuntimeException | OutOfMemoryError e) {
+                android.util.Log.w("OhanaTurbo", "wallpaper", e);
+                bitmap = null;
+            }
+            Bitmap result = bitmap;
+            runOnUiThread(() -> {
+                boolean current = !isDestroyed() && request == wallpaperRequest;
+                boolean saved = current && result != null && part.renameTo(wallpaperFile());
+                part.delete();
+                if (!current) return;
+                if (saved) {
+                    wallpaper = result;
+                    showWallpaper();
+                } else {
+                    notice(text("This picture could not be used. Try another one.",
+                            "Impossible d'utiliser cette image. Essaie avec une autre."));
+                }
+            });
+        }).start();
     }
 
     private static final class ButtonRole extends View.AccessibilityDelegate {
@@ -335,7 +434,7 @@ public final class LauncherActivity extends Activity {
     private void pick(int request) {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("*/*");
+        intent.setType(request == PICK_BACKGROUND ? "image/*" : "*/*");
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         startActivityForResult(intent, request);
     }
@@ -357,6 +456,7 @@ public final class LauncherActivity extends Activity {
         if (request == PICK_GAME) importGame(uri);
         else if (request == PICK_ISO) selectIso(uri);
         else if (request == SAVE_LOG) exportLog(uri);
+        else if (request == PICK_BACKGROUND) saveWallpaper(uri);
         refresh();
     }
 
