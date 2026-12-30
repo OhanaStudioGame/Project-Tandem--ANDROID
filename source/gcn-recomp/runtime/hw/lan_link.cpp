@@ -6,7 +6,7 @@ void lan_link_send(const uint8_t*, uint32_t) {}
 uint32_t lan_link_receive(uint8_t*, uint32_t) { return 0; }
 unsigned lan_link_peers() { return 0; }
 void lan_link_cast(const uint8_t*, uint32_t) {}
-uint32_t lan_link_take(uint8_t*, uint32_t) { return 0; }
+uint32_t lan_link_take(uint8_t*, uint32_t, std::string&) { return 0; }
 std::string lan_link_state() { return "-1"; }
 #else
 
@@ -39,10 +39,10 @@ std::string lan_link_state() { return "-1"; }
 
 namespace {
 using Clock = std::chrono::steady_clock;
-constexpr uint8_t kMagic[4] = {'O', 'T', 'L', '3'};
+constexpr uint8_t kMagic[4] = {'O', 'T', 'L', '4'};
 constexpr uint8_t kHello = 1, kFrame = 2, kReply = 3, kAcknowledge = 4, kCast = 5;
 constexpr uint16_t kPort = 47653;
-constexpr size_t kHeader = 19, kLargest = 1518, kQueue = 256, kWaiting = 128;
+constexpr size_t kHeader = 19, kLargest = 1518, kQueue = 256, kWaiting = 128, kLongestName = 24;
 constexpr auto kExpiry = std::chrono::seconds(12), kSweep = std::chrono::seconds(3), kSweeping = std::chrono::seconds(60);
 constexpr auto kGiveUp = std::chrono::milliseconds(1500);
 constexpr int64_t kShortestRetry = 6000, kLongestRetry = 60000;
@@ -67,6 +67,7 @@ struct Network {
 
 struct Peer {
     MacAddress mac{};
+    std::string name;
     Place place;
     Clock::time_point seen;
     uint32_t session = 0;
@@ -87,7 +88,13 @@ int last_error = 0;
 std::atomic<bool> blocked{false};
 std::mutex mutex;
 std::vector<Peer> peers;
-std::deque<std::vector<uint8_t>> frames, messages;
+std::deque<std::vector<uint8_t>> frames;
+struct Message {
+    std::string sender;
+    std::vector<uint8_t> data;
+};
+std::deque<Message> messages;
+std::string own_name;
 std::atomic<unsigned> peer_count{0}, dropped{0}, sent{0}, received{0}, repeated{0}, longest{0};
 
 void put32(uint8_t* at, uint32_t value) {
@@ -203,7 +210,7 @@ void announce(bool sweep) {
     }
     unsigned refused = 0;
     for (const Place& target : targets) {
-        if (send_packet(kHello, 0, nullptr, 0, target)) continue;
+        if (send_packet(kHello, 0, reinterpret_cast<const uint8_t*>(own_name.data()), own_name.size(), target)) continue;
         if (errno == EPERM || errno == EACCES) ++refused;
         if (errno == last_error) continue;
         last_error = errno;
@@ -215,7 +222,7 @@ void announce(bool sweep) {
     for (const Network& network : networks) {
         const uint32_t mask = network.mask | 0xFFFFFF00u, base = network.own & mask;
         for (uint32_t host = 1; host < ~mask; ++host)
-            if ((base | host) != network.own) send_packet(kHello, 0, nullptr, 0, place_at(base | host, network.interface));
+            if ((base | host) != network.own) send_packet(kHello, 0, reinterpret_cast<const uint8_t*>(own_name.data()), own_name.size(), place_at(base | host, network.interface));
     }
 }
 
@@ -315,16 +322,23 @@ void accept_packet(const uint8_t* packet, size_t length, const Place& from) {
             fprintf(stderr, "[lan] found %s, %u other device(s)\n", describe(from).c_str(), peer_count.load());
         } else {
             if (peer->session != session) {
+                const std::string name = peer->name;
                 *peer = Peer{};
                 peer->mac = mac;
+                peer->name = name;
                 peer->session = session;
             }
             peer->place = from;
             peer->seen = now;
         }
+        if ((kind == kHello || kind == kReply) && length > kHeader && peer->name.empty()) {
+            for (size_t i = kHeader; i < std::min(length, kHeader + kLongestName); ++i)
+                peer->name += packet[i] > 32 && packet[i] < 127 ? char(packet[i]) : '-';
+            fprintf(stderr, "[lan] %s is %s\n", describe(from).c_str(), peer->name.c_str());
+        }
         if (kind == kCast && length > kHeader) {
             if (messages.size() >= kQueue) messages.pop_front();
-            messages.emplace_back(packet + kHeader, packet + length);
+            messages.push_back({peer->name, std::vector<uint8_t>(packet + kHeader, packet + length)});
         }
         if (kind == kAcknowledge) acknowledge(*peer, sequence, now);
         if (kind == kFrame && length > kHeader + 14 && frames.size() < kQueue) {
@@ -335,7 +349,7 @@ void accept_packet(const uint8_t* packet, size_t length, const Place& from) {
             }
         }
     }
-    if (answer) send_packet(kReply, 0, nullptr, 0, from);
+    if (answer) send_packet(kReply, 0, reinterpret_cast<const uint8_t*>(own_name.data()), own_name.size(), from);
 }
 
 void worker() {
@@ -421,6 +435,8 @@ void read_fixed_peers() {
 bool lan_link_start(const MacAddress& mac) {
     own_mac = mac;
     own_session = std::random_device{}();
+    const char* name = getenv("OHANA_LAN_NAME");
+    own_name = name ? std::string(name).substr(0, kLongestName) : "";
     if (pipe2(wake_pipe, O_NONBLOCK | O_CLOEXEC) != 0) return false;
     if (const char* text = getenv("OHANA_LAN_PORT")) port = uint16_t(atoi(text));
     read_fixed_peers();
@@ -495,14 +511,15 @@ void lan_link_cast(const uint8_t* data, uint32_t length) {
     for (const Peer& peer : peers) send_packet(kCast, 0, data, length, peer.place);
 }
 
-uint32_t lan_link_take(uint8_t* data, uint32_t capacity) {
+uint32_t lan_link_take(uint8_t* data, uint32_t capacity, std::string& sender) {
     std::lock_guard<std::mutex> lock(mutex);
     while (!messages.empty()) {
-        const std::vector<uint8_t> message = std::move(messages.front());
+        Message message = std::move(messages.front());
         messages.pop_front();
-        if (message.size() > capacity) continue;
-        memcpy(data, message.data(), message.size());
-        return uint32_t(message.size());
+        if (message.data.size() > capacity) continue;
+        memcpy(data, message.data.data(), message.data.size());
+        sender = std::move(message.sender);
+        return uint32_t(message.data.size());
     }
     return 0;
 }

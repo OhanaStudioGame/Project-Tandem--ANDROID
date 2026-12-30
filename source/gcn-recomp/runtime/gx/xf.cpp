@@ -70,8 +70,48 @@ static size_t correction_queue_limit() {
     return limit;
 }
 
+static std::atomic<bool> g_frame_skip{false};
+static std::atomic<unsigned> g_skipped_frames{0};
+void set_frame_skip(bool enabled) { g_frame_skip.store(enabled, std::memory_order_relaxed); }
+unsigned take_skipped_frames() { return g_skipped_frames.exchange(0, std::memory_order_relaxed); }
+
+static bool replaces(const Batch& older, const Batch& newer) {
+    constexpr uint64_t kRace = 2;
+    const auto whole = [](const Batch& batch) {
+        return !batch.control && !batch.suppress_present && (batch.user_state & kRace) && !batch.cmds.empty() &&
+               batch.cmds.back().type == CmdType::EfbCopy && batch.cmds.back().copy.to_xfb && batch.cmds.back().copy.clear;
+    };
+    if (!whole(older) || !whole(newer) || older.user_state != newer.user_state) return false;
+    for (const Cmd& copy : older.cmds) {
+        if (copy.type != CmdType::EfbCopy) continue;
+        if (copy.copy.writeback) return false;
+        if (copy.copy.to_xfb) continue;
+        const bool again = std::any_of(newer.cmds.begin(), newer.cmds.end(), [&copy](const Cmd& other) {
+            return other.type == CmdType::EfbCopy && !other.copy.to_xfb && other.copy.tex_id == copy.copy.tex_id;
+        });
+        if (!again) return false;
+    }
+    return true;
+}
+
+static std::unique_ptr<Batch> skip_queued_frame(Batch& newer) {
+    if (!g_frame_skip.load(std::memory_order_relaxed) || g_queue.empty()) return nullptr;
+    Batch* const older = g_queue.back().batch.get();
+    if (!replaces(*older, newer)) return nullptr;
+    newer.new_textures.insert(newer.new_textures.begin(), older->new_textures.begin(), older->new_textures.end());
+    newer.dead_textures.insert(newer.dead_textures.begin(), older->dead_textures.begin(), older->dead_textures.end());
+    auto skipped = std::move(g_queue.back().batch);
+    g_queue.pop_back();
+    g_skipped_frames.fetch_add(1, std::memory_order_relaxed);
+    return skipped;
+}
+
 void submit_batch(std::unique_ptr<Batch> b) {
+    std::unique_ptr<Batch> skipped;
     std::unique_lock<std::mutex> lk(g_q_mutex);
+    if (g_frame_skip.load(std::memory_order_relaxed) && !b->control)
+        g_q_cv.wait_for(lk, std::chrono::milliseconds(4), [] { return g_queue.empty(); });
+    skipped = skip_queued_frame(*b);
     StallTimer stall(Stall::RenderFull);
     // Wait for room, which throttles the guest to the renderer's rate. The timeout is
     // only a safety valve: if nothing is consuming at all (no window, a stalled render

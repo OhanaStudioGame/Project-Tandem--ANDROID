@@ -55,9 +55,15 @@ inline void find_big_cores() {
             CPU_SET(cpu, &big_cores);
             ++big_count;
         }
-    if (big_count < 4) big_count = 0;
     guest_cores = other_cores = big_cores;
     const int fastest = int(std::max_element(power.begin(), power.end()) - power.begin());
+    if (big_count > 0 && big_count < 4) {
+        CPU_ZERO(&other_cores);
+        for (int cpu = 0; cpu < count; ++cpu) CPU_SET(cpu, &other_cores);
+        big_cores = other_cores;
+        CPU_CLR(fastest, &other_cores);
+        return;
+    }
     if (std::count(power.begin(), power.end(), power[fastest]) == 1) {
         CPU_ZERO(&guest_cores);
         CPU_SET(fastest, &guest_cores);

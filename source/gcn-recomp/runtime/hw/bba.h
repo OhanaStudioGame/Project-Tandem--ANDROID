@@ -25,6 +25,6 @@ bool lan_link_start(const MacAddress& mac);
 void lan_link_send(const uint8_t* frame, uint32_t length);
 uint32_t lan_link_receive(uint8_t* frame, uint32_t capacity);
 void lan_link_cast(const uint8_t* data, uint32_t length);
-uint32_t lan_link_take(uint8_t* data, uint32_t capacity);
+uint32_t lan_link_take(uint8_t* data, uint32_t capacity, std::string& sender);
 unsigned lan_link_peers();
 std::string lan_link_state();

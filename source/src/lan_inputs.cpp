@@ -5,8 +5,10 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <string>
 #include <vector>
 
+#include "gx/render.h"
 #include "hw/bba.h"
 #include "runtime.h"
 
@@ -35,6 +37,9 @@ uint16_t epoch = 0;
 uint32_t latest = 0, next = 0, address[kMost] = {};
 int consoles = 0, slot = 0;
 bool active = false, started = false;
+std::string names[kMost];
+uint64_t missing[kMost] = {};
+uint64_t last_poll = 0;
 uint64_t last_cast = 0, last_delivery = 0, next_report = 0;
 unsigned casts = 0, repeats = 0, deliveries = 0, insisted = 0, stalls = 0, late_packets = 0, recovered = 0;
 bool stalled = false, desync = false;
@@ -88,11 +93,13 @@ void cast() {
 
 void take_messages() {
     uint8_t message[kPrefix + kSent * kEntry];
-    while (const uint32_t length = lan_link_take(message, sizeof(message))) {
+    std::string sender;
+    while (const uint32_t length = lan_link_take(message, sizeof(message), sender)) {
         if (length < kPrefix || !active || get32(message) != session) continue;
         const int from = message[4], count = message[6];
         if (from >= consoles || from == slot || message[5] != consoles || count > kSent) continue;
         if (length < kPrefix + size_t(count) * kEntry) continue;
+        if (!sender.empty()) names[from] = sender;
         for (int i = 0; i < count; ++i) {
             const uint8_t* at = message + kPrefix + size_t(i) * kEntry;
             Inputs inputs;
@@ -211,6 +218,11 @@ bool deliver(uint32_t index) {
     return true;
 }
 
+void stop() {
+    if (active) gx::set_frame_skip(false);
+    active = false;
+}
+
 bool find_consoles() {
     const int count = mem_r8(manager + kConsoles), own = mem_r8(manager + kOwnSlot);
     if (count < 2 || count > kMost || own >= count) return false;
@@ -230,6 +242,8 @@ bool find_consoles() {
     latest = next = 0;
     started = desync = false;
     active = true;
+    gx::set_frame_skip(true);
+    for (auto& name : names) name.clear();
     fprintf(stderr, "[lan] direct inputs: %d phones, this one is %d, game %08x\n", consoles, slot, session);
     return true;
 }
@@ -237,6 +251,15 @@ bool find_consoles() {
 void report(uint64_t now) {
     if (now < next_report) return;
     if (casts) fprintf(stderr, "[lan] inputs: sent=%u again=%u used=%u insisted=%u stalls=%u late=%u recovered=%u\n", casts, repeats, deliveries, insisted, stalls, late_packets, recovered);
+    std::string waits;
+    for (int i = 0; i < consoles; ++i) {
+        char text[64];
+        snprintf(text, sizeof(text), " %d/%s=%u", i, i == slot ? "me" : names[i].empty() ? "?" : names[i].c_str(),
+                 unsigned(missing[i] * 1000 / TB_FREQ));
+        waits += text;
+        missing[i] = 0;
+    }
+    if (casts) fprintf(stderr, "[lan] waited for (ms):%s | frames not drawn here: %u\n", waits.c_str(), gx::take_skipped_frames());
     casts = repeats = deliveries = insisted = stalls = late_packets = recovered = 0;
     next_report = now + TB_FREQ * 4;
 }
@@ -244,12 +267,12 @@ void report(uint64_t now) {
 void poll() {
     manager = mem_r32(kManagerPointer);
     if (!in_ram(manager)) {
-        active = false;
+        stop();
         return;
     }
     const uint32_t state = mem_r32(manager + kState);
     if (state < kReady || state > kRestarting + 1) {
-        active = false;
+        stop();
         take_messages();
         return;
     }
@@ -268,6 +291,10 @@ void poll() {
     const bool waiting = state == kRestarting || mem_r8(manager + kWaiting) != 0;
     if (waiting && !stalled) ++stalls;
     stalled = waiting;
+    if (waiting && state == kPlaying && last_poll)
+        for (int i = 0; i < consoles; ++i)
+            if (!find(i, epoch, next)) missing[i] += now - last_poll;
+    last_poll = now;
     if (waiting && next && now - last_delivery > kInsist) {
         const uint32_t needed = state == kRestarting ? 0 : latest ? latest - 1 : 0;
         for (uint32_t index = needed; index < next; ++index) deliver(index);

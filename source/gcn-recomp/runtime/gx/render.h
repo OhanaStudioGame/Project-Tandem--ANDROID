@@ -227,6 +227,8 @@ struct Batch {
 
 // Submission queue (guest thread -> render thread)
 void submit_batch(std::unique_ptr<Batch> b);
+void set_frame_skip(bool enabled);
+unsigned take_skipped_frames();
 std::unique_ptr<Batch> take_batch(int timeout_ms);
 // Requires the FIFO frontend to be idle. Does not flush a partial guest batch.
 void pipeline_control(std::function<void()> command);

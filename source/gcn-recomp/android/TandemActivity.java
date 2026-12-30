@@ -73,6 +73,7 @@ public class TandemActivity extends NativeActivity {
             boolean cheats = !multiplayer;
             android.system.Os.setenv("OHANA_LAN", multiplayer ? "1" : "0", true);
             android.system.Os.setenv("OHANA_LAN_MAC", address(chosen), true);
+            android.system.Os.setenv("OHANA_LAN_NAME", Build.MODEL == null ? "" : Build.MODEL, true);
             android.system.Os.setenv("OHANA_LAN_ACCESS", Build.VERSION.SDK_INT + (localNetworkAllowed(this) ? " allowed" : " refused"), true);
             android.system.Os.setenv("OHANA_UNLOCK", multiplayer || chosen.getBoolean("unlock_all", false) ? "1" : "0", true);
             android.system.Os.setenv("OHANA_ITEM", String.valueOf(cheats ? chosen.getInt("cheat_item", -1) : -1), true);
