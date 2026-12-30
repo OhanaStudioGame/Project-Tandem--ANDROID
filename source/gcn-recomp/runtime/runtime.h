@@ -77,6 +77,7 @@ bool exi_card_enabled();
 // replay sees exactly the recording's timeline. GCN_CLOCK=host restores wall-clock time.
 bool clock_is_virtual();
 void clock_set_scale(double virtual_seconds_per_real_second);  // 0 = unpaced, run flat out
+void clock_set_paused(bool paused);
 void clock_set_catchup(bool enabled); // disable host-dependent jumps for linked sessions
 double clock_scale();
 // How fast the emulated CPU is, as a multiple of the console's (GCN_CPU_SCALE): on the

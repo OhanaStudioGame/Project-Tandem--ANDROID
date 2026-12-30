@@ -820,6 +820,8 @@ static void shader_cache_load() {
     if (!g_cache_deferred) render_shader_cache_step(1e30, nullptr, nullptr);
 }
 
+static double g_build_ms;
+static unsigned g_build_count;
 static const Program& get_program(const ShaderKey& k) {
     auto it = g_programs.find(k);
     if (it != g_programs.end()) return it->second;
@@ -839,6 +841,8 @@ static const Program& get_program(const ShaderKey& k) {
             fclose(f);
         }
     }
+    g_build_ms += ms_since(t0);
+    ++g_build_count;
 #ifdef __ANDROID__
     const double build_ms = ms_since(t0);
     if (build_ms >= 4.0) {
@@ -3871,7 +3875,7 @@ static bool execute_batch(Batch& b, bool do_present, const std::vector<uint8_t>*
     if (!again) {
         if(!g_interpolating) {g_render_frame++;evict_textures(b);}
         for (auto& t : b.new_textures) upload_texture(*t);
-        ms_tex = g_frametime ? ms_since(t_start) : 0.0;
+        ms_tex = ms_since(t_start);
         // A set the GPU has finished with; see g_vaos. The eye passes after this draw from
         // the same one, so a batch is still uploaded once however many views it is drawn
         // into.
@@ -4233,6 +4237,11 @@ static bool execute_batch(Batch& b, bool do_present, const std::vector<uint8_t>*
     if (g_frametime)
         fprintf(stderr, "[rt] f%u render %6.2fms (tex %5.2f vbo %5.2f copies %5.2f)  applies %4u  programs %zu\n",
                 g_render_frame, ms_since(t_start), ms_tex, ms_vbo, ms_copy, n_apply, g_programs.size());
+    if (const double total = ms_since(t_start); total > 12.0)
+        fprintf(stderr, "[slow-frame] f%u %.1f ms: textures %zu in %.1f ms, new effects %u in %.1f ms\n",
+                g_render_frame, total, b.new_textures.size(), ms_tex, g_build_count, g_build_ms);
+    g_build_count = 0;
+    g_build_ms = 0;
     apply_stats_flush("flat", g_render_frame);
     return presented;
 }

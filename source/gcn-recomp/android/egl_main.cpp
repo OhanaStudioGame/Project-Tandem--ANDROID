@@ -320,6 +320,7 @@ void update_lifecycle_pause() {
     const bool should_pause = lifecycle_paused || focus_lost;
     if (should_pause == game_paused) return;
     game_paused = should_pause;
+    clock_set_paused(game_paused);
     if (game_paused) {
         audio_pause();
         __android_log_print(ANDROID_LOG_INFO, "TANDEM-LIFECYCLE",

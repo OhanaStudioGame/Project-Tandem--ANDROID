@@ -557,7 +557,10 @@ static std::atomic<uint64_t> g_pace_requested_ns{0},g_pace_elapsed_ns{0};
 ClockPaceProfile clock_pace_profile() {
     return {g_pace_requested_ns.load(std::memory_order_relaxed),g_pace_elapsed_ns.load(std::memory_order_relaxed)};
 }
+static std::atomic<bool> g_clock_paused{false};
+void clock_set_paused(bool paused) { g_clock_paused.store(paused, std::memory_order_relaxed); }
 void clock_pace() {
+    while (g_clock_paused.load(std::memory_order_relaxed)) std::this_thread::sleep_for(std::chrono::milliseconds(10));
     if(g_replay_guard && g_replay_guard->runtime_devices && !g_replay_guard->publish_outputs)return;
     clock_log();
     if (!g_virtual_clock) return;
