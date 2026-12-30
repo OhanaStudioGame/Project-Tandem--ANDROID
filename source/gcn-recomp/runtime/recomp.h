@@ -14,20 +14,26 @@ extern "C" {
 #define GCN_CALL_TRACE 1
 #endif
 
+#ifdef GCN_GAME_CODE
+typedef struct { double d; } FPR;
+typedef unsigned _BitInt(8) CpuFlag;
+#else
 typedef union { double d; uint64_t u; } FPR;
+typedef uint8_t CpuFlag;
+#endif
 
 typedef struct CPU {
     uint32_t r[32];
     FPR f[32];         /* ps0 */
     double ps1[32];
-    uint8_t cr[8];     /* each field: LT=8 GT=4 EQ=2 SO=1 */
-    uint8_t xer_ca, xer_so, xer_ov, xer_bc;
+    CpuFlag cr[8];     /* each field: LT=8 GT=4 EQ=2 SO=1 */
+    CpuFlag xer_ca, xer_so, xer_ov, xer_bc;
     uint32_t lr, ctr, msr, fpscr;
     /* FPSCR[FPRF], the class of the last arithmetic result, kept lazily: an op that sets it
        records its result here, and FPSCR_READ works out the bits when something reads the
        FPSCR. pending: 0 none, 1 a double result, 2 a single one. */
     double fprf_v;
-    uint8_t fprf_pending;
+    CpuFlag fprf_pending;
     uint32_t gqr[8];
     uint32_t spr[1024];
     void* host;        /* owning HostThread */
@@ -110,7 +116,12 @@ double gcn_step_damp(uint32_t pc, double p, double x, double k, double b);
 #define MSR_EE 0x8000u
 
 /* ---- memory ---- */
-extern uint8_t* g_mem;             /* 1GB host reservation; guest addr & 0x3FFFFFFF */
+#ifdef GCN_GAME_CODE
+extern uint8_t* const g_mem;
+#else
+extern uint8_t* g_mem;
+#endif
+           /* 1GB host reservation; guest addr & 0x3FFFFFFF */
 /* The BATs cover 0x80000000 and 0xC0000000; 0x02000000-0x7FFFFFFF is reachable only
    through a page table the game set up, and goes through runtime/mmu.cpp. Below that is
    physical RAM, which the runtime's own DMA and the page table walk address directly.
@@ -136,27 +147,87 @@ void mmio_write32(uint32_t a, uint32_t v);
 void mmio_write16(uint32_t a, uint16_t v);
 void mmio_write8(uint32_t a, uint8_t v);
 
+static inline uint8_t host_get8(const uint8_t* p) { return *p; }
+static inline void host_put8(uint8_t* p, uint8_t v) { *p = v; }
+#ifdef GCN_GAME_CODE
+typedef uint16_t __attribute__((aligned(1))) Loose16;
+typedef uint32_t __attribute__((aligned(1))) Loose32;
+typedef uint64_t __attribute__((aligned(1))) Loose64;
+static inline uint16_t host_get16(const uint8_t* p) { return *(const Loose16*)p; }
+static inline void host_put16(uint8_t* p, uint16_t v) { *(Loose16*)p = v; }
+static inline uint32_t host_get32(const uint8_t* p) { return *(const Loose32*)p; }
+static inline void host_put32(uint8_t* p, uint32_t v) { *(Loose32*)p = v; }
+static inline uint64_t host_get64(const uint8_t* p) { return *(const Loose64*)p; }
+static inline void host_put64(uint8_t* p, uint64_t v) { *(Loose64*)p = v; }
+#else
+static inline uint16_t host_get16(const uint8_t* p) { uint16_t v; memcpy(&v, p, 2); return v; }
+static inline uint32_t host_get32(const uint8_t* p) { uint32_t v; memcpy(&v, p, 4); return v; }
+static inline uint64_t host_get64(const uint8_t* p) { uint64_t v; memcpy(&v, p, 8); return v; }
+static inline void host_put16(uint8_t* p, uint16_t v) { memcpy(p, &v, 2); }
+static inline void host_put32(uint8_t* p, uint32_t v) { memcpy(p, &v, 4); }
+static inline void host_put64(uint8_t* p, uint64_t v) { memcpy(p, &v, 8); }
+#endif
+static inline uint64_t fpr_bits(const FPR* f) { uint64_t v; memcpy(&v, &f->d, 8); return v; }
+static inline void fpr_set_bits(FPR* f, uint64_t v) { memcpy(&f->d, &v, 8); }
+
 #define LIKELY(x) GCN_LIKELY(x)
 #define UNLIKELY(x) GCN_UNLIKELY(x)
 
+#if defined(GCN_GAME_CODE) && !defined(GCN_GAME_SUPPORT)
+#define GAME_COLD __attribute__((cold, noinline))
+typedef struct { double a, b; } PsPair;
+GAME_COLD uint32_t game_slow_read32(uint32_t a);
+GAME_COLD uint32_t game_slow_read16(uint32_t a);
+GAME_COLD uint32_t game_slow_read8(uint32_t a);
+GAME_COLD uint64_t game_slow_read64(uint32_t a);
+GAME_COLD void game_slow_write32(uint32_t a, uint32_t v);
+GAME_COLD void game_slow_write16(uint32_t a, uint32_t v);
+GAME_COLD void game_slow_write8(uint32_t a, uint32_t v);
+GAME_COLD void game_slow_write64(uint32_t a, uint64_t v);
+GAME_COLD PsPair game_slow_psq_load(uint32_t ea, uint32_t gqr, int w);
+GAME_COLD void game_slow_psq_store(uint32_t ea, uint32_t gqr, int w, double a, double b);
+#define FAST_ADDRESS(a) LIKELY((uint32_t)((a) - 0x80000000u) < 0x48000000u)
+#define FAST_HOST(a) (g_mem + ((a) & 0x3FFFFFFFu))
+static inline uint32_t LD32(uint32_t a) { return FAST_ADDRESS(a) ? GCN_BSWAP32(host_get32(FAST_HOST(a))) : game_slow_read32(a); }
+static inline uint32_t LD16(uint32_t a) { return FAST_ADDRESS(a) ? GCN_BSWAP16(host_get16(FAST_HOST(a))) : game_slow_read16(a); }
+static inline uint32_t LDS16(uint32_t a) { return (uint32_t)(int32_t)(int16_t)LD16(a); }
+static inline uint32_t LD8(uint32_t a) { return FAST_ADDRESS(a) ? host_get8(FAST_HOST(a)) : game_slow_read8(a); }
+static inline uint32_t LD32BR(uint32_t a) { return GCN_BSWAP32(LD32(a)); }
+static inline uint32_t LD16BR(uint32_t a) { return GCN_BSWAP16((uint16_t)LD16(a)); }
+static inline uint64_t LD64(uint32_t a) { return FAST_ADDRESS(a) ? GCN_BSWAP64(host_get64(FAST_HOST(a))) : game_slow_read64(a); }
+static inline void ST32(uint32_t a, uint32_t v) {
+    if (FAST_ADDRESS(a)) host_put32(FAST_HOST(a), GCN_BSWAP32(v)); else game_slow_write32(a, v);
+}
+static inline void ST16(uint32_t a, uint32_t v) {
+    if (FAST_ADDRESS(a)) host_put16(FAST_HOST(a), GCN_BSWAP16((uint16_t)v)); else game_slow_write16(a, v);
+}
+static inline void ST8(uint32_t a, uint32_t v) {
+    if (FAST_ADDRESS(a)) host_put8(FAST_HOST(a), (uint8_t)v); else game_slow_write8(a, v);
+}
+static inline void ST32BR(uint32_t a, uint32_t v) { ST32(a, GCN_BSWAP32(v)); }
+static inline void ST16BR(uint32_t a, uint32_t v) { ST16(a, GCN_BSWAP16((uint16_t)v)); }
+static inline void ST64(uint32_t a, uint64_t v) {
+    if (FAST_ADDRESS(a)) host_put64(FAST_HOST(a), GCN_BSWAP64(v)); else game_slow_write64(a, v);
+}
+#else
 static inline uint32_t LD32(uint32_t a) {
     if (UNLIKELY(IS_MMIO(a))) return mmio_read32(a);
-    uint32_t v; memcpy(&v, HOST(a), 4); return GCN_BSWAP32(v);
+    return GCN_BSWAP32(host_get32(HOST(a)));
 }
 static inline uint32_t LD16(uint32_t a) {
     if (UNLIKELY(IS_MMIO(a))) return mmio_read16(a);
-    uint16_t v; memcpy(&v, HOST(a), 2); return GCN_BSWAP16(v);
+    return GCN_BSWAP16(host_get16(HOST(a)));
 }
 static inline uint32_t LDS16(uint32_t a) { return (uint32_t)(int32_t)(int16_t)LD16(a); }
 static inline uint32_t LD8(uint32_t a) {
     if (UNLIKELY(IS_MMIO(a))) return mmio_read8(a);
-    return *HOST(a);
+    return host_get8(HOST(a));
 }
 static inline uint32_t LD32BR(uint32_t a) { return GCN_BSWAP32(LD32(a)); }
 static inline uint32_t LD16BR(uint32_t a) { return GCN_BSWAP16((uint16_t)LD16(a)); }
 static inline uint64_t LD64(uint32_t a) {
     if (UNLIKELY(IS_MMIO(a))) return ((uint64_t)mmio_read32(a) << 32) | mmio_read32(a + 4);
-    uint64_t v; memcpy(&v, HOST(a), 8); return GCN_BSWAP64(v);
+    return GCN_BSWAP64(host_get64(HOST(a)));
 }
 /* The write-gather pipe. A game's CPU-skinning loops can store every vertex they produce
    through it, and taking each of those stores through mmio_write32's register decode was a
@@ -170,8 +241,7 @@ void gp_flush_line(void);
 static inline int gp_store32(uint32_t a, uint32_t v) {
 #ifndef GCN_CALL_TRACE
     if ((a & 0xFFFFF000u) == 0xCC008000u) {
-        v = GCN_BSWAP32(v);
-        memcpy(g_gp_buf + g_gp_len, &v, 4);
+        host_put32(g_gp_buf + g_gp_len, GCN_BSWAP32(v));
         g_gp_len += 4;
         if (g_gp_len >= 32) gp_flush_line();
         return 1;
@@ -184,22 +254,23 @@ static inline int gp_store32(uint32_t a, uint32_t v) {
 
 static inline void ST32(uint32_t a, uint32_t v) {
     if (UNLIKELY(IS_MMIO(a))) { if (gp_store32(a, v)) return; mmio_write32(a, v); return; }
-    v = GCN_BSWAP32(v); memcpy(HOST_W(a), &v, 4);
+    host_put32(HOST_W(a), GCN_BSWAP32(v));
 }
 static inline void ST16(uint32_t a, uint32_t v) {
     if (UNLIKELY(IS_MMIO(a))) { mmio_write16(a, (uint16_t)v); return; }
-    uint16_t h = GCN_BSWAP16((uint16_t)v); memcpy(HOST_W(a), &h, 2);
+    host_put16(HOST_W(a), GCN_BSWAP16((uint16_t)v));
 }
 static inline void ST8(uint32_t a, uint32_t v) {
     if (UNLIKELY(IS_MMIO(a))) { mmio_write8(a, (uint8_t)v); return; }
-    *HOST_W(a) = (uint8_t)v;
+    host_put8(HOST_W(a), (uint8_t)v);
 }
 static inline void ST32BR(uint32_t a, uint32_t v) { ST32(a, GCN_BSWAP32(v)); }
 static inline void ST16BR(uint32_t a, uint32_t v) { ST16(a, GCN_BSWAP16((uint16_t)v)); }
 static inline void ST64(uint32_t a, uint64_t v) {
     if (UNLIKELY(IS_MMIO(a))) { mmio_write32(a, (uint32_t)(v >> 32)); mmio_write32(a + 4, (uint32_t)v); return; }
-    v = GCN_BSWAP64(v); memcpy(HOST_W(a), &v, 8);
+    host_put64(HOST_W(a), GCN_BSWAP64(v));
 }
+#endif
 static inline double LDF32(uint32_t a) {
     uint32_t v = LD32(a); float f; memcpy(&f, &v, 4); return (double)f;
 }
@@ -348,7 +419,13 @@ static inline void psq_load(CPU* c, uint32_t ea, int frd, int w, int gqr) {
         c->ps1[frd] = w ? 1.0 : LDF32(ea + 4);
         return;
     }
+#if defined(GCN_GAME_CODE) && !defined(GCN_GAME_SUPPORT)
+    const PsPair pair = game_slow_psq_load(ea, c->gqr[gqr], w);
+    c->f[frd].d = pair.a;
+    c->ps1[frd] = pair.b;
+#else
     psq_load_quantised(c, ea, frd, w, gqr);
+#endif
 }
 static inline void psq_store(CPU* c, uint32_t ea, int frs, int w, int gqr) {
     if (LIKELY((c->gqr[gqr] & 7) < 4)) {
@@ -356,7 +433,11 @@ static inline void psq_store(CPU* c, uint32_t ea, int frs, int w, int gqr) {
         if (!w) STF32(ea + 4, c->ps1[frs]);
         return;
     }
+#if defined(GCN_GAME_CODE) && !defined(GCN_GAME_SUPPORT)
+    game_slow_psq_store(ea, c->gqr[gqr], w, c->f[frs].d, c->ps1[frs]);
+#else
     psq_store_quantised(c, ea, frs, w, gqr);
+#endif
 }
 jmp_buf* hle_context_jmpbuf(CPU* c);
 

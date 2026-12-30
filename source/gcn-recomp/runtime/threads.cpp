@@ -454,6 +454,7 @@ void threads_start_boot(uint32_t entry) {
     // Fake a context-free start: run entry directly on a host thread.
     struct Boot { static void* main(void* arg) {
         HostThread* self = (HostThread*)arg;
+        plat_thread_name("ohana-guest");
         t_self = self;
         CPU* c = &self->cpu;
         c->msr = 0x00002032;  // FP, IR, DR, RI (EE off)

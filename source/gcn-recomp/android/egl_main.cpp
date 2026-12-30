@@ -1084,7 +1084,6 @@ void android_main(android_app* app) {
 #endif
 
     const std::string files = app->activity->internalDataPath;
-    setenv("GCN_STALLS", "1", 0);
     open_journal(files);
     performance::start();
     touch_controls::load(files);

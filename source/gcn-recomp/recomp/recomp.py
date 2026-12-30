@@ -8,6 +8,7 @@ patches.txt, special_calls.txt, idle.txt and steps.txt (any may be absent).
 """
 import collections
 import os
+import re
 import struct
 import sys
 
@@ -518,7 +519,11 @@ def main():
                 table.append(f'\t{{0x{e:08X}u, {cname(e)}, "{nm}"}},')
         fn = f'recomp_{k // FUNCS_PER_FILE:03d}.c'
         files.append(fn)
-        write_changed(os.path.join(outdir, fn), '\n'.join(out) + '\n')
+        text = '\n'.join(out) + '\n'
+        text = re.sub(r'c->f\[(\d+)\]\.u = c->f\[(\d+)\]\.u;', r'c->f[\1].d = c->f[\2].d;', text)
+        text = re.sub(r'c->f\[(\d+)\]\.u = ([^;]+);', r'fpr_set_bits(&c->f[\1], \2);', text)
+        text = re.sub(r'c->f\[(\d+)\]\.u\b', r'fpr_bits(&c->f[\1])', text)
+        write_changed(os.path.join(outdir, fn), text)
 
     # tail calls to f.end for the very last function may reference an unknown symbol
     table.append('};')

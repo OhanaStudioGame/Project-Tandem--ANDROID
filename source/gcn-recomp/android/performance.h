@@ -23,7 +23,7 @@
 
 namespace performance {
 
-inline cpu_set_t big_cores;
+inline cpu_set_t big_cores, guest_cores, other_cores;
 inline int big_count = 0;
 inline std::atomic<unsigned> scene{0};
 
@@ -55,6 +55,13 @@ inline void find_big_cores() {
             ++big_count;
         }
     if (big_count < 4) big_count = 0;
+    guest_cores = other_cores = big_cores;
+    const int fastest = int(std::max_element(power.begin(), power.end()) - power.begin());
+    if (std::count(power.begin(), power.end(), power[fastest]) == 1) {
+        CPU_ZERO(&guest_cores);
+        CPU_SET(fastest, &guest_cores);
+        CPU_CLR(fastest, &other_cores);
+    }
 }
 
 struct Usage {
@@ -86,7 +93,10 @@ inline void report() {
             if (fgets(name, sizeof(name), file)) name[strcspn(name, "\n")] = 0;
             fclose(file);
         }
-        if (big_count && !strncmp(name, "ohana", 5)) sched_setaffinity(tid, sizeof(big_cores), &big_cores);
+        if (big_count && !strncmp(name, "ohana", 5)) {
+            const cpu_set_t& cores = !strcmp(name, "ohana-guest") ? guest_cores : other_cores;
+            sched_setaffinity(tid, sizeof(cores), &cores);
+        }
         Usage usage;
         if (FILE* file = fopen((root + "/schedstat").c_str(), "r")) {
             if (fscanf(file, "%llu %llu", &usage.run, &usage.wait) != 2) usage = {};
@@ -158,8 +168,13 @@ inline void start() {
 }
 
 inline void request_sixty_hertz(ANativeWindow* window) {
-    static auto set = reinterpret_cast<int32_t (*)(ANativeWindow*, float, int8_t)>(dlsym(RTLD_DEFAULT, "ANativeWindow_setFrameRate"));
-    fprintf(stderr, "[perf] 60 Hz request=%d\n", set ? set(window, 60.0f, 0) : -1);
+    static auto set = reinterpret_cast<int32_t (*)(ANativeWindow*, float, int8_t)>([] {
+        void* library = dlopen("libnativewindow.so", RTLD_NOW);
+        void* symbol = library ? dlsym(library, "ANativeWindow_setFrameRate") : nullptr;
+        if (!symbol) fprintf(stderr, "[perf] no frame rate request on this system\n");
+        return symbol;
+    }());
+    fprintf(stderr, "[perf] 60 Hz request=%d\n", set ? set(window, 60.0f, 0) : -9999);
 }
 
 class GpuTimer {
