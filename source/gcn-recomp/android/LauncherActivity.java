@@ -57,11 +57,13 @@ public final class LauncherActivity extends Activity {
     private Step isoStep;
     private TextView message;
     private TextView play;
-    private TextView log;
-    private TextView restore;
-    private TextView fill;
-    private TextView sharpness;
-    private TextView unlock;
+    private Setting sharpness;
+    private Setting fill;
+    private Setting unlock;
+    private Setting background;
+    private Setting restore;
+    private Setting log;
+    private boolean settings;
     private ImageView scene;
     private Bitmap wallpaper;
     private int wallpaperRequest;
@@ -123,9 +125,31 @@ public final class LauncherActivity extends Activity {
         }
     }
 
+    private final class Setting {
+        final LinearLayout view = new LinearLayout(LauncherActivity.this);
+        final TextView value = label(14, GOLD);
+
+        Setting(String name, View.OnClickListener listener) {
+            view.setOrientation(LinearLayout.VERTICAL);
+            view.setGravity(Gravity.CENTER_VERTICAL);
+            view.setPadding(dp(18), dp(8), dp(18), dp(8));
+            view.setMinimumHeight(dp(64));
+            view.setAccessibilityDelegate(new ButtonRole());
+            view.setBackground(new RippleDrawable(ColorStateList.valueOf(Color.argb(70, 255, 255, 255)),
+                    surface(Color.argb(214, 30, 20, 72), 18, Color.argb(60, 255, 255, 255)), null));
+            view.setOnClickListener(listener);
+            TextView title = label(17, Color.WHITE);
+            title.setTypeface(Typeface.DEFAULT_BOLD);
+            title.setText(name);
+            view.addView(title);
+            view.addView(value);
+        }
+    }
+
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        settings = state != null && state.getBoolean("settings");
         build();
         loadWallpaper();
     }
@@ -133,6 +157,26 @@ public final class LauncherActivity extends Activity {
     @Override
     public void onConfigurationChanged(Configuration configuration) {
         super.onConfigurationChanged(configuration);
+        build();
+        refresh();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putBoolean("settings", settings);
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        if (settings) open(false);
+        else super.onBackPressed();
+    }
+
+    private void open(boolean showSettings) {
+        settings = showSettings;
+        notice = "";
         build();
         refresh();
     }
@@ -154,12 +198,13 @@ public final class LauncherActivity extends Activity {
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         gameStep = new Step(text("Game file", "Fichier du jeu"), view -> pick(PICK_GAME));
-        panel.addView(gameStep.view, row(0));
+        if (!settings) panel.addView(gameStep.view, row(0));
         isoStep = new Step(text("PAL disc", "Disque PAL"), view -> pick(PICK_ISO));
-        panel.addView(isoStep.view, row(10));
+        if (!settings) panel.addView(isoStep.view, row(10));
         message = label(15, Color.WHITE);
         message.setPadding(dp(14), dp(10), dp(14), dp(10));
         message.setBackground(surface(Color.rgb(176, 34, 66), 14, 0));
+        if (settings) panel.addView(settingsTitle(), row(0));
         panel.addView(message, row(10));
         notice(notice);
 
@@ -173,38 +218,10 @@ public final class LauncherActivity extends Activity {
         play.setFocusable(true);
         play.setAccessibilityDelegate(new ButtonRole());
         play.setOnClickListener(view -> startActivity(new Intent(this, TandemActivity.class)));
-        panel.addView(play, row(14));
+        if (!settings) panel.addView(play, row(14));
 
-        fill = tool("", view -> {
-            preferences().edit().putInt("menu_fill", (preferences().getInt("menu_fill", 0) + 1) % 3).commit();
-            showFill();
-        });
-        panel.addView(fill, row(10));
-        showFill();
-
-        sharpness = tool("", view -> {
-            preferences().edit().putInt("picture_scale", (preferences().getInt("picture_scale", 1) + 1) % 3).commit();
-            showSharpness();
-        });
-        panel.addView(sharpness, row(8));
-        showSharpness();
-        unlock = tool("", view -> {
-            preferences().edit().putBoolean("unlock_all", !preferences().getBoolean("unlock_all", false)).commit();
-            showUnlock();
-        });
-        panel.addView(unlock, row(8));
-        showUnlock();
-        panel.addView(tool(text("Touch buttons", "Boutons tactiles"),
-                view -> startActivity(new Intent(this, ControlsActivity.class))), row(8));
-
-        LinearLayout tools = new LinearLayout(this);
-        TextView background = tool(text("Wallpaper", "Fond d'écran"), view -> pick(PICK_BACKGROUND));
-        tools.addView(background, tile(0));
-        restore = tool(text("Original", "D'origine"), view -> restoreWallpaper());
-        tools.addView(restore, tile(8));
-        log = tool(text("Log", "Journal"), view -> saveLog());
-        tools.addView(log, tile(8));
-        panel.addView(tools, row(10));
+        if (settings) buildSettings(panel, wide);
+        else panel.addView(tool(text("Settings", "Réglages"), view -> open(true)), row(12));
         showWallpaper();
 
         LinearLayout page = new LinearLayout(this);
@@ -214,16 +231,18 @@ public final class LauncherActivity extends Activity {
             LinearLayout.LayoutParams left = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.1f);
             left.gravity = Gravity.TOP;
             left.setMarginEnd(dp(28));
-            page.addView(logo, left);
+            if (!settings) page.addView(logo, left);
             page.addView(panel, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
         } else {
             page.setOrientation(LinearLayout.VERTICAL);
             LinearLayout.LayoutParams top = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            page.addView(logo, top);
-            Space space = new Space(this);
-            page.addView(space, new LinearLayout.LayoutParams(1, 0, 1));
-            page.addView(panel, row(16));
+            if (!settings) {
+                page.addView(logo, top);
+                Space space = new Space(this);
+                page.addView(space, new LinearLayout.LayoutParams(1, 0, 1));
+            }
+            page.addView(panel, row(settings ? 0 : 16));
         }
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
@@ -245,6 +264,61 @@ public final class LauncherActivity extends Activity {
         setContentView(root);
     }
 
+    private View settingsTitle() {
+        LinearLayout line = new LinearLayout(this);
+        line.setGravity(Gravity.CENTER_VERTICAL);
+        TextView back = tool(text("\u2039  Back", "\u2039  Retour"), view -> open(false));
+        back.setTextColor(GOLD);
+        back.setTypeface(Typeface.DEFAULT_BOLD);
+        back.setPadding(dp(20), 0, dp(24), 0);
+        line.addView(back);
+        TextView title = label(24, Color.WHITE);
+        title.setTypeface(Typeface.create("sans-serif-black", Typeface.BOLD_ITALIC));
+        title.setShadowLayer(dp(4), 0, dp(1), Color.argb(200, 0, 0, 0));
+        title.setText(text("Settings", "Réglages"));
+        title.setPadding(dp(18), 0, dp(6), 0);
+        line.addView(title);
+        return line;
+    }
+
+    private void buildSettings(LinearLayout panel, boolean wide) {
+        sharpness = new Setting(text("Picture", "Image"), view -> {
+            preferences().edit().putInt("picture_scale", (preferences().getInt("picture_scale", 1) + 1) % 3).commit();
+            showSettings();
+        });
+        fill = new Setting(text("Game menus", "Menus du jeu"), view -> {
+            preferences().edit().putInt("menu_fill", (preferences().getInt("menu_fill", 0) + 1) % 3).commit();
+            showSettings();
+        });
+        unlock = new Setting(text("Unlock everything", "Tout débloquer"), view -> {
+            preferences().edit().putBoolean("unlock_all", !preferences().getBoolean("unlock_all", false)).commit();
+            showSettings();
+        });
+        Setting buttons = new Setting(text("Touch buttons", "Boutons tactiles"),
+                view -> startActivity(new Intent(this, ControlsActivity.class)));
+        buttons.value.setText(text("Position, size and style", "Position, taille et style"));
+        background = new Setting(text("Wallpaper", "Fond d'écran"), view -> pick(PICK_BACKGROUND));
+        restore = new Setting(text("Original wallpaper", "Fond d'origine"), view -> restoreWallpaper());
+        restore.value.setText(text("Bring it back", "Le remettre"));
+        log = new Setting(text("Log", "Journal"), view -> saveLog());
+        log.value.setText(text("Save the last game's log", "Enregistrer celui de la dernière partie"));
+        Setting[][] pairs = {{sharpness, fill}, {unlock, buttons}, {background, restore}, {log}};
+        for (Setting[] pair : pairs) {
+            if (!wide) {
+                for (Setting setting : pair) panel.addView(setting.view, row(10));
+                continue;
+            }
+            LinearLayout line = new LinearLayout(this);
+            for (int i = 0; i < pair.length; i++) {
+                LinearLayout.LayoutParams params = tile(i == 0 ? 0 : 10);
+                params.height = LinearLayout.LayoutParams.MATCH_PARENT;
+                line.addView(pair[i].view, params);
+            }
+            panel.addView(line, row(10));
+        }
+        showSettings();
+    }
+
     private TextView tool(String name, View.OnClickListener listener) {
         TextView view = label(15, Color.WHITE);
         view.setText(name);
@@ -264,20 +338,14 @@ public final class LauncherActivity extends Activity {
         return params;
     }
 
-    private void showUnlock() {
+    private void showSettings() {
+        String[] scales = {text("Normal", "Normale"), text("Sharp (x2)", "Nette (x2)"), text("Very sharp (x3)", "Très nette (x3)")};
+        sharpness.value.setText(scales[preferences().getInt("picture_scale", 1)]);
+        String[] fills = {text("Blurred sides", "Côtés floutés"), text("Stretched", "Image étirée"), text("Black bars", "Bandes noires")};
+        fill.value.setText(fills[preferences().getInt("menu_fill", 0)]);
         boolean on = preferences().getBoolean("unlock_all", false);
-        unlock.setText(text("Unlock everything: ", "Tout débloquer : ") + (on ? text("yes", "oui") : text("no", "non")));
-        unlock.setTextColor(on ? MINT : Color.WHITE);
-    }
-
-    private void showSharpness() {
-        String[] names = {text("normal", "normale"), text("sharp (x2)", "nette (x2)"), text("very sharp (x3)", "très nette (x3)")};
-        sharpness.setText(text("Picture: ", "Image : ") + names[preferences().getInt("picture_scale", 1)]);
-    }
-
-    private void showFill() {
-        String[] names = {text("blurred sides", "côtés floutés"), text("stretched", "image étirée"), text("black bars", "bandes noires")};
-        fill.setText(text("Game menus: ", "Menus du jeu : ") + names[preferences().getInt("menu_fill", 0)]);
+        unlock.value.setText(on ? text("Yes", "Oui") : text("No", "Non"));
+        unlock.value.setTextColor(on ? MINT : GOLD);
     }
 
     private File wallpaperFile() {
@@ -287,7 +355,9 @@ public final class LauncherActivity extends Activity {
     private void showWallpaper() {
         if (wallpaper == null) scene.setImageResource(drawable("launcher_scene"));
         else scene.setImageBitmap(wallpaper);
-        restore.setVisibility(wallpaper == null ? View.GONE : View.VISIBLE);
+        if (!settings) return;
+        background.value.setText(wallpaper == null ? text("Original", "D'origine") : text("Your picture", "Ton image"));
+        restore.view.setVisibility(wallpaper == null ? View.GONE : View.VISIBLE);
     }
 
     private void loadWallpaper() {
@@ -455,7 +525,7 @@ public final class LauncherActivity extends Activity {
         boolean hasIso = iso != null && preferences().getString("iso_uri", null) != null;
         isoStep.show(hasIso, "2", hasIso ? iso : text("Your .iso file", "Ton fichier .iso"));
         enablePlay(ready && hasIso && !copying);
-        log.setVisibility(new File(getFilesDir(), "journal.txt").isFile() ? View.VISIBLE : View.GONE);
+        if (settings) log.view.setVisibility(new File(getFilesDir(), "journal.txt").isFile() ? View.VISIBLE : View.GONE);
     }
 
     private String readError() {
