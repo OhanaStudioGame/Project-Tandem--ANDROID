@@ -25,7 +25,7 @@ namespace performance {
 
 inline cpu_set_t big_cores, guest_cores, other_cores;
 inline int big_count = 0;
-constexpr int kPriority = -8;
+constexpr int kPriority = -8, kGuestPriority = -14;
 inline std::atomic<unsigned> scene{0};
 
 inline long read_number(const std::string& path) {
@@ -69,6 +69,96 @@ struct Usage {
     unsigned long long run = 0, wait = 0;
 };
 
+inline std::string task_path(int tid) { return "/proc/self/task/" + std::to_string(tid); }
+
+inline Usage read_usage(const std::string& root) {
+    Usage usage;
+    if (FILE* file = fopen((root + "/schedstat").c_str(), "r")) {
+        if (fscanf(file, "%llu %llu", &usage.run, &usage.wait) != 2) usage = {};
+        fclose(file);
+    }
+    return usage;
+}
+
+inline int read_cpu(const std::string& root) {
+    int cpu = -1;
+    if (FILE* file = fopen((root + "/stat").c_str(), "r")) {
+        char text[1024];
+        if (fgets(text, sizeof(text), file))
+            if (const char* field = strrchr(text, ')')) {
+                int index = 2;
+                for (++field; *field && index < 39; ++field)
+                    if (*field == ' ') ++index;
+                cpu = atoi(field);
+            }
+        fclose(file);
+    }
+    return cpu;
+}
+
+class Balancer {
+    static constexpr double kCrowded = 0.05;
+    static constexpr int kHold = 8;
+    std::map<int, Usage> workers;
+    std::chrono::steady_clock::time_point last = std::chrono::steady_clock::now();
+    int hold = 0;
+    unsigned steps = 0, open_steps = 0, shared_steps = 0;
+    double worst = 0;
+
+    void apply() {
+        const cpu_set_t& cores = hold ? big_cores : other_cores;
+        for (const auto& [tid, usage] : workers) sched_setaffinity(tid, sizeof(cores), &cores);
+    }
+
+public:
+    const cpu_set_t& cores() const { return hold ? big_cores : other_cores; }
+
+    void track(const std::vector<int>& threads) {
+        std::map<int, Usage> next;
+        for (int tid : threads) {
+            const auto known = workers.find(tid);
+            next[tid] = known != workers.end() ? known->second : read_usage(task_path(tid));
+        }
+        workers = std::move(next);
+    }
+
+    void step() {
+        const auto now = std::chrono::steady_clock::now();
+        const double elapsed = std::chrono::duration<double, std::nano>(now - last).count();
+        last = now;
+        if (!big_count || workers.empty() || elapsed <= 0) return;
+        double waited = 0;
+        std::vector<int> used;
+        for (auto& [tid, usage] : workers) {
+            const std::string root = task_path(tid);
+            const Usage current = read_usage(root);
+            if (current.wait >= usage.wait) waited += double(current.wait - usage.wait);
+            usage = current;
+            const int cpu = read_cpu(root);
+            if (std::find(used.begin(), used.end(), cpu) == used.end()) used.push_back(cpu);
+        }
+        const double crowd = waited / workers.size() / elapsed;
+        ++steps;
+        worst = std::max(worst, crowd);
+        shared_steps += used.size() < workers.size();
+        const bool was_open = hold > 0;
+        if (crowd > kCrowded) hold = kHold;
+        else if (hold) --hold;
+        open_steps += hold > 0;
+        if (was_open != (hold > 0)) apply();
+    }
+
+    std::string summary() {
+        char text[96];
+        snprintf(text, sizeof(text), " | cores: shared %u/%u open %u/%u worst wait %.0f%%",
+                 shared_steps, steps, open_steps, steps, worst * 100);
+        steps = open_steps = shared_steps = 0;
+        worst = 0;
+        return text;
+    }
+};
+inline Balancer balancer;
+
 inline void report() {
     static std::map<int, Usage> previous;
     static auto last = std::chrono::steady_clock::now();
@@ -83,6 +173,7 @@ inline void report() {
     };
     std::vector<Line> lines;
     std::map<int, Usage> current;
+    std::vector<int> workers;
     DIR* tasks = opendir("/proc/self/task");
     if (!tasks) return;
     while (const dirent* entry = readdir(tasks)) {
@@ -94,39 +185,28 @@ inline void report() {
             if (fgets(name, sizeof(name), file)) name[strcspn(name, "\n")] = 0;
             fclose(file);
         }
+        const bool guest = !strcmp(name, "ohana-guest");
+        if (!strcmp(name, "ohana-graphics") || !strcmp(name, "ohana-geometry") || !strcmp(name, "ohana-helper"))
+            workers.push_back(tid);
         if (big_count && !strncmp(name, "ohana", 5)) {
-            const cpu_set_t& cores = !strcmp(name, "ohana-guest") ? guest_cores : other_cores;
+            const cpu_set_t& cores = guest ? guest_cores : balancer.cores();
             sched_setaffinity(tid, sizeof(cores), &cores);
         }
         if (!strncmp(name, "ohana", 5) && strcmp(name, "ohana-vibration") && previous.find(tid) == previous.end()) {
-            const int raised = setpriority(PRIO_PROCESS, static_cast<id_t>(tid), kPriority);
-            fprintf(stderr, "[perf] %s priority=%d\n", name, raised);
+            const int raised = setpriority(PRIO_PROCESS, static_cast<id_t>(tid), guest ? kGuestPriority : kPriority);
+            if (raised || !guest) fprintf(stderr, "[perf] %s priority=%d\n", name, raised);
         }
-        Usage usage;
-        if (FILE* file = fopen((root + "/schedstat").c_str(), "r")) {
-            if (fscanf(file, "%llu %llu", &usage.run, &usage.wait) != 2) usage = {};
-            fclose(file);
-        }
+        const Usage usage = read_usage(root);
         current[tid] = usage;
         const auto before = previous.find(tid);
         if (before == previous.end() || elapsed <= 0) continue;
-        int cpu = -1;
-        if (FILE* file = fopen((root + "/stat").c_str(), "r")) {
-            char text[1024];
-            if (fgets(text, sizeof(text), file))
-                if (const char* field = strrchr(text, ')')) {
-                    int index = 2;
-                    for (++field; *field && index < 39; ++field)
-                        if (*field == ' ') ++index;
-                    cpu = atoi(field);
-                }
-            fclose(file);
-        }
+        const int cpu = read_cpu(root);
         lines.push_back({(usage.run - before->second.run) * 100.0 / elapsed,
                          (usage.wait - before->second.wait) * 100.0 / elapsed, cpu, name});
     }
     closedir(tasks);
     previous = std::move(current);
+    balancer.track(workers);
     std::sort(lines.begin(), lines.end(), [](const Line& a, const Line& b) { return a.run > b.run; });
     std::string text;
     for (size_t i = 0; i < lines.size() && i < 9; ++i) {
@@ -145,8 +225,8 @@ inline void report() {
         return acquire ? acquire() : nullptr;
     }();
     static auto heat = reinterpret_cast<int (*)(void*)>(dlsym(RTLD_DEFAULT, "AThermal_getCurrentThermalStatus"));
-    fprintf(stderr, "[perf-cpu] scene=%u heat=%d%s | MHz%s\n", scene.load(), thermal && heat ? heat(thermal) : -1,
-            text.c_str(), clocks.c_str());
+    fprintf(stderr, "[perf-cpu] scene=%u heat=%d%s | MHz%s%s\n", scene.load(), thermal && heat ? heat(thermal) : -1,
+            text.c_str(), clocks.c_str(), balancer.summary().c_str());
 }
 
 inline void start() {
@@ -165,7 +245,10 @@ inline void start() {
         }
         for (;;) {
             report();
-            std::this_thread::sleep_for(std::chrono::seconds(4));
+            for (int i = 0; i < 16; ++i) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(250));
+                balancer.step();
+            }
         }
     }).detach();
     const int priority = setpriority(PRIO_PROCESS, static_cast<id_t>(syscall(SYS_gettid)), kPriority);
