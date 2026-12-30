@@ -25,6 +25,7 @@ namespace performance {
 
 inline cpu_set_t big_cores, guest_cores, other_cores;
 inline int big_count = 0;
+constexpr int kPriority = -8;
 inline std::atomic<unsigned> scene{0};
 
 inline long read_number(const std::string& path) {
@@ -97,6 +98,10 @@ inline void report() {
             const cpu_set_t& cores = !strcmp(name, "ohana-guest") ? guest_cores : other_cores;
             sched_setaffinity(tid, sizeof(cores), &cores);
         }
+        if (!strncmp(name, "ohana", 5) && strcmp(name, "ohana-vibration") && previous.find(tid) == previous.end()) {
+            const int raised = setpriority(PRIO_PROCESS, static_cast<id_t>(tid), kPriority);
+            fprintf(stderr, "[perf] %s priority=%d\n", name, raised);
+        }
         Usage usage;
         if (FILE* file = fopen((root + "/schedstat").c_str(), "r")) {
             if (fscanf(file, "%llu %llu", &usage.run, &usage.wait) != 2) usage = {};
@@ -163,7 +168,7 @@ inline void start() {
             std::this_thread::sleep_for(std::chrono::seconds(4));
         }
     }).detach();
-    const int priority = setpriority(PRIO_PROCESS, static_cast<id_t>(syscall(SYS_gettid)), -8);
+    const int priority = setpriority(PRIO_PROCESS, static_cast<id_t>(syscall(SYS_gettid)), kPriority);
     fprintf(stderr, "[perf] big cores=%d affinity=%d priority=%d\n", big_count, affinity, priority);
 }
 
