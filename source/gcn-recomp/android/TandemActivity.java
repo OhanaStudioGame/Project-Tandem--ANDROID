@@ -32,6 +32,18 @@ public class TandemActivity extends NativeActivity {
     private boolean multiplayer;
     private WifiManager.WifiLock wifi;
     private WifiManager.MulticastLock multicast;
+    private final Handler messages = new Handler(Looper.getMainLooper());
+    private String shown = "";
+    private final Runnable network = new Runnable() {
+        @Override public void run() {
+            String state = nativeLanState();
+            if (!state.equals(shown) && !state.equals("-1")) {
+                shown = state;
+                android.widget.Toast.makeText(TandemActivity.this, describe(state), android.widget.Toast.LENGTH_LONG).show();
+            }
+            messages.postDelayed(this, 1000);
+        }
+    };
     private Vibration vibration;
     private boolean focused;
     private final InputManager.InputDeviceListener controllers = new InputManager.InputDeviceListener() {
@@ -93,8 +105,21 @@ public class TandemActivity extends NativeActivity {
         return address;
     }
 
+    private static String describe(String state) {
+        boolean french = java.util.Locale.getDefault().getLanguage().equals("fr");
+        String[] parts = state.split(" ", 2);
+        if (parts.length < 2) return french ? "Pas de Wi-Fi ni de partage de connexion" : "No Wi-Fi or hotspot";
+        int others = Integer.parseInt(parts[0]);
+        String count = others == 0 ? (french ? "Aucun autre téléphone pour l'instant" : "No other phone yet")
+                : others == 1 ? (french ? "1 autre téléphone trouvé" : "1 other phone found")
+                : others + (french ? " autres téléphones trouvés" : " other phones found");
+        return count + "\n" + (french ? "Ce téléphone : " : "This phone: ") + parts[1];
+    }
+
     private void holdWifi() {
         if (!multiplayer) return;
+        messages.removeCallbacks(network);
+        messages.postDelayed(network, 1500);
         try {
             WifiManager manager = (WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
             if (wifi == null) {
@@ -112,6 +137,7 @@ public class TandemActivity extends NativeActivity {
     }
 
     private void releaseWifi() {
+        messages.removeCallbacks(network);
         if (wifi != null && wifi.isHeld()) wifi.release();
         if (multicast != null && multicast.isHeld()) multicast.release();
     }
@@ -216,6 +242,7 @@ public class TandemActivity extends NativeActivity {
     private static native void nativeGamepadChanged(int deviceId);
     private static native void nativeGamepadPresence(boolean connected);
     private static native long nativeMotorTime();
+    private static native String nativeLanState();
     private static native void nativeVibrationLog(String line);
 
     public void openEosConfigPicker() {

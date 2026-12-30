@@ -87,6 +87,7 @@ static void report_error(const std::string& root, const std::string& reason) {
     fprintf(stderr, "ERROR: %s\n", reason.c_str());
     std::ofstream(root + "/error.txt") << reason;
 }
+#include "hw/bba.h"
 #include "hw/pad.h"
 #include "gamepad.h"
 #include "input_script.h"
@@ -1125,6 +1126,11 @@ Java_com_ethannicholas_mkdd_TandemActivity_nativeGamepadPresence(JNIEnv*, jclass
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_ethannicholas_mkdd_TandemActivity_nativeMotorTime(JNIEnv*, jclass) {
     return pad_motor_time();
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_ethannicholas_mkdd_TandemActivity_nativeLanState(JNIEnv* env, jclass) {
+    return env->NewStringUTF(lan_link_state().c_str());
 }
 
 extern "C" JNIEXPORT void JNICALL

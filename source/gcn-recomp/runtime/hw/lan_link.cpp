@@ -5,6 +5,7 @@ bool lan_link_start(const MacAddress&) { return false; }
 void lan_link_send(const uint8_t*, uint32_t) {}
 uint32_t lan_link_receive(uint8_t*, uint32_t) { return 0; }
 unsigned lan_link_peers() { return 0; }
+std::string lan_link_state() { return "-1"; }
 #else
 
 #include <arpa/inet.h>
@@ -40,7 +41,7 @@ constexpr uint8_t kMagic[4] = {'O', 'T', 'L', '1'};
 constexpr uint8_t kHello = 1, kFrame = 2, kReply = 3, kAcknowledge = 4;
 constexpr uint16_t kPort = 47653;
 constexpr size_t kHeader = 19, kLargest = 1518, kQueue = 256, kWaiting = 128;
-constexpr auto kExpiry = std::chrono::seconds(12);
+constexpr auto kExpiry = std::chrono::seconds(12), kSweep = std::chrono::seconds(3), kSweeping = std::chrono::seconds(60);
 constexpr auto kGiveUp = std::chrono::milliseconds(1500);
 constexpr int64_t kShortestRetry = 6000, kLongestRetry = 60000;
 
@@ -51,9 +52,20 @@ struct Waiting {
     std::vector<uint8_t> frame;
 };
 
+struct Place {
+    sockaddr_in address{};
+    int interface = 0;
+};
+
+struct Network {
+    std::string name;
+    int interface = 0;
+    uint32_t own = 0, mask = 0;
+};
+
 struct Peer {
     MacAddress mac{};
-    sockaddr_in address{};
+    Place place;
     Clock::time_point seen;
     uint32_t session = 0;
     uint32_t next = 1, newest = 0;
@@ -67,7 +79,9 @@ MacAddress own_mac{};
 uint32_t own_session = 0;
 int wake_pipe[2] = {-1, -1};
 uint16_t port = kPort;
-std::vector<sockaddr_in> fixed_peers;
+std::vector<Place> fixed_peers;
+std::vector<Network> networks;
+int last_error = 0;
 std::mutex mutex;
 std::vector<Peer> peers;
 std::deque<std::vector<uint8_t>> frames;
@@ -78,7 +92,7 @@ void put32(uint8_t* at, uint32_t value) {
 }
 uint32_t get32(const uint8_t* at) { return uint32_t(at[0]) << 24 | uint32_t(at[1]) << 16 | uint32_t(at[2]) << 8 | at[3]; }
 
-void send_packet(uint8_t kind, uint32_t sequence, const uint8_t* data, size_t length, const sockaddr_in& to) {
+bool send_packet(uint8_t kind, uint32_t sequence, const uint8_t* data, size_t length, const Place& to) {
     uint8_t packet[kHeader + kLargest];
     memcpy(packet, kMagic, 4);
     packet[4] = kind;
@@ -86,50 +100,123 @@ void send_packet(uint8_t kind, uint32_t sequence, const uint8_t* data, size_t le
     put32(packet + 11, own_session);
     put32(packet + 15, sequence);
     if (length) memcpy(packet + kHeader, data, length);
-    sendto(link_socket, packet, kHeader + length, MSG_DONTWAIT, reinterpret_cast<const sockaddr*>(&to), sizeof(to));
+    sockaddr_in address = to.address;
+    iovec part{packet, kHeader + length};
+    alignas(cmsghdr) char control[CMSG_SPACE(sizeof(in_pktinfo))] = {};
+    msghdr message{};
+    message.msg_name = &address;
+    message.msg_namelen = sizeof(address);
+    message.msg_iov = &part;
+    message.msg_iovlen = 1;
+    if (to.interface > 0) {
+        message.msg_control = control;
+        message.msg_controllen = sizeof(control);
+        cmsghdr* head = CMSG_FIRSTHDR(&message);
+        head->cmsg_level = IPPROTO_IP;
+        head->cmsg_type = IP_PKTINFO;
+        head->cmsg_len = CMSG_LEN(sizeof(in_pktinfo));
+        in_pktinfo info{};
+        info.ipi_ifindex = decltype(info.ipi_ifindex)(to.interface);
+        memcpy(CMSG_DATA(head), &info, sizeof(info));
+    }
+    if (sendmsg(link_socket, &message, MSG_DONTWAIT) >= 0) return true;
+    const int error = errno;
+    if (to.interface <= 0 || error == EAGAIN) return false;
+    message.msg_control = nullptr;
+    message.msg_controllen = 0;
+    if (sendmsg(link_socket, &message, MSG_DONTWAIT) >= 0) return true;
+    errno = error;
+    return false;
 }
 
-std::string describe(const sockaddr_in& address) {
+std::string describe(const Place& place) {
+    const sockaddr_in& address = place.address;
     char text[INET_ADDRSTRLEN] = "?";
     inet_ntop(AF_INET, &address.sin_addr, text, sizeof(text));
     return std::string(text) + ":" + std::to_string(ntohs(address.sin_port));
 }
 
-void announce() {
-    std::vector<sockaddr_in> targets = fixed_peers;
-    const auto add = [&](in_addr_t to) {
-        sockaddr_in address{};
-        address.sin_family = AF_INET;
-        address.sin_port = htons(port);
-        address.sin_addr.s_addr = to;
-        for (const auto& known : targets)
-            if (known.sin_addr.s_addr == to && known.sin_port == address.sin_port) return;
-        targets.push_back(address);
-    };
+bool private_address(uint32_t address) {
+    return address >> 24 == 10 || address >> 20 == 0xAC1 || address >> 16 == 0xC0A8;
+}
+
+Place place_at(uint32_t address, int interface) {
+    Place place;
+    place.address.sin_family = AF_INET;
+    place.address.sin_port = htons(port);
+    place.address.sin_addr.s_addr = htonl(address);
+    place.interface = interface;
+    return place;
+}
+
+std::vector<Network> find_networks() {
+    std::vector<Network> found;
     ifaddrs* interfaces = nullptr;
-    if (getifaddrs(&interfaces) == 0) {
-        for (const ifaddrs* at = interfaces; at; at = at->ifa_next) {
-            if (!at->ifa_addr || at->ifa_addr->sa_family != AF_INET || !at->ifa_netmask) continue;
-            if (!(at->ifa_flags & IFF_UP) || !(at->ifa_flags & IFF_BROADCAST)) continue;
-            const in_addr_t own = reinterpret_cast<const sockaddr_in*>(at->ifa_addr)->sin_addr.s_addr;
-            const in_addr_t mask = reinterpret_cast<const sockaddr_in*>(at->ifa_netmask)->sin_addr.s_addr;
-            add(own | ~mask);
-        }
-        freeifaddrs(interfaces);
+    if (getifaddrs(&interfaces) != 0) return found;
+    for (const ifaddrs* at = interfaces; at; at = at->ifa_next) {
+        if (!at->ifa_name || !at->ifa_addr || at->ifa_addr->sa_family != AF_INET || !at->ifa_netmask) continue;
+        Network network;
+        network.name = at->ifa_name;
+        network.own = ntohl(reinterpret_cast<const sockaddr_in*>(at->ifa_addr)->sin_addr.s_addr);
+        network.mask = ntohl(reinterpret_cast<const sockaddr_in*>(at->ifa_netmask)->sin_addr.s_addr);
+        bool usable = private_address(network.own) && network.mask < 0xFFFFFFFCu;
+        for (const char* other : {"rmnet", "ccmni", "tun", "ppp", "dummy", "v4-", "ipsec"})
+            if (network.name.find(other) != std::string::npos) usable = false;
+        if (!usable) continue;
+        network.interface = int(if_nametoindex(at->ifa_name));
+        found.push_back(network);
     }
-    add(INADDR_BROADCAST);
+    freeifaddrs(interfaces);
+    return found;
+}
+
+void refresh_networks() {
+    const std::vector<Network> found = find_networks();
+    std::lock_guard<std::mutex> lock(mutex);
+    bool same = found.size() == networks.size();
+    for (size_t i = 0; same && i < found.size(); ++i)
+        same = found[i].own == networks[i].own && found[i].interface == networks[i].interface;
+    static bool reported = false;
+    if (same && reported) return;
+    reported = true;
+    networks = found;
+    if (found.empty()) fprintf(stderr, "[lan] no Wi-Fi address\n");
+    for (const Network& network : found)
+        fprintf(stderr, "[lan] network %s (%d) %s mask %08x\n", network.name.c_str(), network.interface,
+                describe(place_at(network.own, 0)).c_str(), network.mask);
+}
+
+void announce(bool sweep) {
+    refresh_networks();
+    std::vector<Place> targets = fixed_peers;
+    for (const Network& network : networks) {
+        targets.push_back(place_at(network.own | ~network.mask, network.interface));
+        targets.push_back(place_at(0xFFFFFFFFu, network.interface));
+    }
+    if (networks.empty()) targets.push_back(place_at(0xFFFFFFFFu, 0));
     {
         std::lock_guard<std::mutex> lock(mutex);
-        for (const Peer& peer : peers) targets.push_back(peer.address);
+        for (const Peer& peer : peers) targets.push_back(peer.place);
     }
-    for (const auto& target : targets) send_packet(kHello, 0, nullptr, 0, target);
+    for (const Place& target : targets) {
+        if (send_packet(kHello, 0, nullptr, 0, target)) continue;
+        if (errno == last_error) continue;
+        last_error = errno;
+        fprintf(stderr, "[lan] cannot send to %s: %s\n", describe(target).c_str(), strerror(last_error));
+    }
+    if (!sweep) return;
+    for (const Network& network : networks) {
+        const uint32_t mask = network.mask | 0xFFFFFF00u, base = network.own & mask;
+        for (uint32_t host = 1; host < ~mask; ++host)
+            if ((base | host) != network.own) send_packet(kHello, 0, nullptr, 0, place_at(base | host, network.interface));
+    }
 }
 
 void expire(Clock::time_point now) {
     std::lock_guard<std::mutex> lock(mutex);
     for (size_t i = 0; i < peers.size();) {
         if (now - peers[i].seen > kExpiry) {
-            fprintf(stderr, "[lan] lost %s\n", describe(peers[i].address).c_str());
+            fprintf(stderr, "[lan] lost %s\n", describe(peers[i].place).c_str());
             peers.erase(peers.begin() + long(i));
         } else {
             ++i;
@@ -183,7 +270,7 @@ Clock::time_point repeat_lost(Clock::time_point now) {
             const int64_t base = std::clamp(peer.delay * 2 + 2000, kShortestRetry, kLongestRetry);
             const auto due = packet.last + std::chrono::microseconds(std::min(base * int64_t(packet.tries), kLongestRetry));
             if (due <= now) {
-                send_packet(kFrame, packet.sequence, packet.frame.data(), packet.frame.size(), peer.address);
+                send_packet(kFrame, packet.sequence, packet.frame.data(), packet.frame.size(), peer.place);
                 packet.last = now;
                 ++packet.tries;
                 ++repeated;
@@ -196,7 +283,7 @@ Clock::time_point repeat_lost(Clock::time_point now) {
     return wake;
 }
 
-void accept_packet(const uint8_t* packet, size_t length, const sockaddr_in& from) {
+void accept_packet(const uint8_t* packet, size_t length, const Place& from) {
     if (length < kHeader || memcmp(packet, kMagic, 4)) return;
     MacAddress mac;
     memcpy(mac.data(), packet + 5, 6);
@@ -212,7 +299,7 @@ void accept_packet(const uint8_t* packet, size_t length, const sockaddr_in& from
             if (peers.size() >= 15) return;
             Peer fresh;
             fresh.mac = mac;
-            fresh.address = from;
+            fresh.place = from;
             fresh.seen = now;
             fresh.session = session;
             peers.push_back(fresh);
@@ -225,7 +312,7 @@ void accept_packet(const uint8_t* packet, size_t length, const sockaddr_in& from
                 peer->mac = mac;
                 peer->session = session;
             }
-            peer->address = from;
+            peer->place = from;
             peer->seen = now;
         }
         if (kind == kAcknowledge) acknowledge(*peer, sequence, now);
@@ -246,10 +333,14 @@ void worker() {
     setpriority(PRIO_PROCESS, id_t(gettid()), -10);
 #endif
     auto next_hello = Clock::now(), next_report = Clock::now() + std::chrono::seconds(4);
+    const auto started = Clock::now();
+    auto next_sweep = started + std::chrono::seconds(1);
     for (;;) {
         const auto now = Clock::now();
         if (now >= next_hello) {
-            announce();
+            const bool sweep = now >= next_sweep && (!peer_count || now - started < kSweeping);
+            announce(sweep);
+            if (sweep) next_sweep = now + kSweep;
             expire(now);
             next_hello = now + std::chrono::milliseconds(peer_count ? 1000 : 400);
         }
@@ -276,9 +367,23 @@ void worker() {
         }
         for (;;) {
             uint8_t packet[kHeader + kLargest + 1];
-            sockaddr_in from{};
-            socklen_t size = sizeof(from);
-            const ssize_t length = recvfrom(link_socket, packet, sizeof(packet), MSG_DONTWAIT, reinterpret_cast<sockaddr*>(&from), &size);
+            Place from;
+            iovec part{packet, sizeof(packet)};
+            alignas(cmsghdr) char control[256];
+            msghdr message{};
+            message.msg_name = &from.address;
+            message.msg_namelen = sizeof(from.address);
+            message.msg_iov = &part;
+            message.msg_iovlen = 1;
+            message.msg_control = control;
+            message.msg_controllen = sizeof(control);
+            const ssize_t length = recvmsg(link_socket, &message, MSG_DONTWAIT);
+            for (cmsghdr* head = CMSG_FIRSTHDR(&message); length > 0 && head; head = CMSG_NXTHDR(&message, head)) {
+                if (head->cmsg_level != IPPROTO_IP || head->cmsg_type != IP_PKTINFO) continue;
+                in_pktinfo info;
+                memcpy(&info, CMSG_DATA(head), sizeof(info));
+                from.interface = int(info.ipi_ifindex);
+            }
             if (length <= 0) break;
             if (size_t(length) <= kHeader + kLargest) accept_packet(packet, size_t(length), from);
         }
@@ -293,10 +398,11 @@ void read_fixed_peers() {
         const std::string item = list.substr(at, end - at);
         at = end + 1;
         const size_t colon = item.find(':');
-        sockaddr_in address{};
+        Place place;
+        sockaddr_in& address = place.address;
         address.sin_family = AF_INET;
         address.sin_port = htons(colon == std::string::npos ? port : uint16_t(atoi(item.c_str() + colon + 1)));
-        if (inet_pton(AF_INET, item.substr(0, colon).c_str(), &address.sin_addr) == 1) fixed_peers.push_back(address);
+        if (inet_pton(AF_INET, item.substr(0, colon).c_str(), &address.sin_addr) == 1) fixed_peers.push_back(place);
     }
 }
 }  // namespace
@@ -317,6 +423,7 @@ bool lan_link_start(const MacAddress& mac) {
     setsockopt(link_socket, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on));
     setsockopt(link_socket, IPPROTO_IP, IP_TOS, &priority, sizeof(priority));
     setsockopt(link_socket, SOL_SOCKET, SO_RCVBUF, &room, sizeof(room));
+    setsockopt(link_socket, IPPROTO_IP, IP_PKTINFO, &on, sizeof(on));
     sockaddr_in local{};
     local.sin_family = AF_INET;
     local.sin_port = htons(port);
@@ -342,7 +449,7 @@ void lan_link_send(const uint8_t* frame, uint32_t length) {
         for (Peer& peer : peers) {
             if (!group && memcmp(peer.mac.data(), frame, 6)) continue;
             const uint32_t sequence = peer.next++;
-            send_packet(kFrame, sequence, frame, length, peer.address);
+            send_packet(kFrame, sequence, frame, length, peer.place);
             first |= peer.waiting.empty();
             if (peer.waiting.size() >= kWaiting) {
                 peer.waiting.pop_front();
@@ -368,4 +475,15 @@ uint32_t lan_link_receive(uint8_t* frame, uint32_t capacity) {
 }
 
 unsigned lan_link_peers() { return peer_count; }
+
+std::string lan_link_state() {
+    if (link_socket < 0) return "-1";
+    std::lock_guard<std::mutex> lock(mutex);
+    std::string state = std::to_string(peers.size());
+    for (const Network& network : networks) {
+        const std::string address = describe(place_at(network.own, 0));
+        state += " " + address.substr(0, address.find(':'));
+    }
+    return state;
+}
 #endif
