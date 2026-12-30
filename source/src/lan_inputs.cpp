@@ -14,11 +14,11 @@ namespace mkdd {
 namespace {
 constexpr uint32_t kManagerPointer = 0x803D5C58;
 constexpr uint32_t kState = 0x96C, kFrame = 0x970, kStarted = 0x972, kSleeping = 0x973, kWaiting = 0x975;
-constexpr uint32_t kOwnSlot = 0xC58, kRing = 0xCFC, kOwnInputs = 0xD1C, kConsoles = 0x12E8, kLinkId = 0x12E9;
+constexpr uint32_t kOwnSlot = 0xC58, kRing = 0xCFC, kOwnInputs = 0xD1C, kConsoles = 0x12E8, kLinkId = 0x12E9, kPrevious = 0x14;
 constexpr uint32_t kReady = 0xC, kPlaying = 0xD, kRestarting = 0x11;
 constexpr uint16_t kGamePort = 0x6790;
 constexpr uint8_t kInputPacket = 3, kSleepPacket = 4, kRestartPacket = 5;
-constexpr int kMost = 8, kStored = 64, kSent = 6;
+constexpr int kMost = 8, kStored = 64, kSent = 6, kConsoleEntries = 3;
 constexpr size_t kPrefix = 8, kEntry = 20;
 constexpr uint64_t kRepeat = TB_FREQ / 100, kInsist = TB_FREQ / 200;
 
@@ -36,7 +36,7 @@ uint32_t latest = 0, next = 0, address[kMost] = {};
 int consoles = 0, slot = 0;
 bool active = false, started = false;
 uint64_t last_cast = 0, last_delivery = 0, next_report = 0;
-unsigned casts = 0, repeats = 0, deliveries = 0, insisted = 0, stalls = 0, late_packets = 0;
+unsigned casts = 0, repeats = 0, deliveries = 0, insisted = 0, stalls = 0, late_packets = 0, recovered = 0;
 bool stalled = false, desync = false;
 
 bool in_ram(uint32_t at) { return at >= 0x80000000 && at < 0x81800000 - 0x1400 && !(at & 3); }
@@ -136,22 +136,42 @@ void read_own() {
     if (number == 0 && !started) return;
     if (number == 1 && uint8_t(latest) != 0 && uint8_t(latest) != 1) begin_epoch();
     if (epoch == 0) begin_epoch();
-    if (number != uint8_t(latest + 1)) return;
+    const uint8_t behind = uint8_t(number - uint8_t(latest));
+    if (behind == 0 || behind > kConsoleEntries) return;
     started = true;
-    Inputs inputs;
-    inputs.valid = true;
-    inputs.epoch = epoch;
-    inputs.index = latest + 1;
-    inputs.sleeping = mem_r8(manager + kSleeping) != 0;
-    inputs.checksum = mem_r32(own + 4);
-    for (uint32_t i = 0; i < 8; ++i) inputs.data[i] = mem_r8(own + 8 + i);
-    capture(inputs);
+    if (behind > 1) ++recovered;
+    for (uint8_t back = uint8_t(behind - 1);; --back) {
+        uint32_t entry = own;
+        for (uint8_t i = 0; i < back && in_ram(entry); ++i) entry = mem_r32(entry + kPrevious);
+        if (!in_ram(entry) || mem_r8(entry) != 1 || mem_r8(entry + 1) != uint8_t(number - back)) entry = own;
+        Inputs inputs;
+        inputs.valid = true;
+        inputs.epoch = epoch;
+        inputs.index = latest + 1;
+        inputs.sleeping = mem_r8(manager + kSleeping) != 0;
+        inputs.checksum = entry == own && back ? 0 : mem_r32(entry + 4);
+        for (uint32_t i = 0; i < 8; ++i) inputs.data[i] = mem_r8(entry + 8 + i);
+        keep(slot, inputs);
+        latest = inputs.index;
+        if (!back) break;
+    }
+    cast();
+}
+
+void clear_first_entry() {
+    uint32_t entry = mem_r32(manager + kOwnInputs);
+    for (int i = 0; i < kConsoleEntries && in_ram(entry); ++i, entry = mem_r32(entry + kPrevious)) {
+        if (mem_r8(entry + 1) != 0) continue;
+        mem_w32(entry + 8, 0);
+        mem_w32(entry + 12, 0);
+    }
 }
 
 bool deliver(uint32_t index) {
     const Inputs* now[kMost];
     for (int i = 0; i < consoles; ++i)
         if (!(now[i] = find(i, epoch, index))) return false;
+    if (index == 0) clear_first_entry();
     const size_t length = 8 + size_t(consoles) * 16, ip = 14, udp = ip + 20, body = udp + 8;
     std::vector<uint8_t> frame(std::max<size_t>(body + length, 60));
     const uint8_t link[8] = {0x02, 0x09, 0xBF, 0xFF, 0xFF, 0xFD, 0x08, 0x00};
@@ -216,8 +236,8 @@ bool find_consoles() {
 
 void report(uint64_t now) {
     if (now < next_report) return;
-    if (casts) fprintf(stderr, "[lan] inputs: sent=%u again=%u used=%u insisted=%u stalls=%u late=%u\n", casts, repeats, deliveries, insisted, stalls, late_packets);
-    casts = repeats = deliveries = insisted = stalls = late_packets = 0;
+    if (casts) fprintf(stderr, "[lan] inputs: sent=%u again=%u used=%u insisted=%u stalls=%u late=%u recovered=%u\n", casts, repeats, deliveries, insisted, stalls, late_packets, recovered);
+    casts = repeats = deliveries = insisted = stalls = late_packets = recovered = 0;
     next_report = now + TB_FREQ * 4;
 }
 
@@ -237,8 +257,6 @@ void poll() {
         take_messages();
         return;
     }
-    const CPU* cpu = cpu_current();
-    if (!cpu || !(cpu->msr & 0x8000)) return;
     if (!find_consoles()) return;
     read_own();
     take_messages();
@@ -254,6 +272,26 @@ void poll() {
         const uint32_t needed = state == kRestarting ? 0 : latest ? latest - 1 : 0;
         for (uint32_t index = needed; index < next; ++index) deliver(index);
         ++insisted;
+    }
+    static uint64_t waiting_since = 0;
+    static bool explained = false;
+    if (!waiting || state != kPlaying) {
+        waiting_since = now;
+        explained = false;
+    } else if (!explained && now - waiting_since > TB_FREQ * 3 / 2) {
+        explained = true;
+        const uint32_t own = mem_r32(manager + kOwnInputs);
+        fprintf(stderr, "[lan] stuck: state=%u frame=%u epoch=%u own=%u next=%u entry=%u/%u\n", state, mem_r8(manager + kFrame), epoch,
+                latest, next, in_ram(own) ? mem_r8(own) : 99, in_ram(own) ? mem_r8(own + 1) : 0);
+        for (int i = 0; i < consoles; ++i) {
+            uint32_t newest = 0, when = 0;
+            for (const Inputs& each : stored[size_t(i)])
+                if (each.valid && (each.epoch > when || (each.epoch == when && each.index > newest))) {
+                    when = each.epoch;
+                    newest = each.index;
+                }
+            fprintf(stderr, "[lan] stuck: phone %d has %u/%u\n", i, when, newest);
+        }
     }
     if (now - last_cast > kRepeat) {
         cast();

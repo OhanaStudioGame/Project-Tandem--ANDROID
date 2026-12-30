@@ -39,7 +39,7 @@ std::string lan_link_state() { return "-1"; }
 
 namespace {
 using Clock = std::chrono::steady_clock;
-constexpr uint8_t kMagic[4] = {'O', 'T', 'L', '2'};
+constexpr uint8_t kMagic[4] = {'O', 'T', 'L', '3'};
 constexpr uint8_t kHello = 1, kFrame = 2, kReply = 3, kAcknowledge = 4, kCast = 5;
 constexpr uint16_t kPort = 47653;
 constexpr size_t kHeader = 19, kLargest = 1518, kQueue = 256, kWaiting = 128;
