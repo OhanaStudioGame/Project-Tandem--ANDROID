@@ -7,10 +7,19 @@ struct CheatOptions {
     int item = -1;
     bool endless = false;
     float speed = 1.0f;
+    int turbo = 0;
+    bool invincible = false;
+    float rivals = 1.0f;
+    int course = 0;
+
+    bool racing() const {
+        return item >= 0 || endless || speed != 1.0f || turbo > 0 || invincible || rivals != 1.0f;
+    }
 };
 
 struct Race;
 void cheats_step(CheatOptions& options, const Race& race);
+void cheats_course(int course);
 void cheats_frame(const Race& race);
 void cheats_next_item();
 unsigned cheats_notice(int& kind);

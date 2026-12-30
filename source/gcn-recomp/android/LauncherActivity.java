@@ -71,6 +71,10 @@ public final class LauncherActivity extends Activity {
     private Setting item;
     private Setting endless;
     private Setting speed;
+    private Setting turbo;
+    private Setting invincible;
+    private Setting rivals;
+    private Setting course;
     private Setting textures;
     private static boolean importing;
     private static int imported;
@@ -325,6 +329,20 @@ public final class LauncherActivity extends Activity {
             preferences().edit().putInt("cheat_speed", now >= 150 ? 100 : now + 25).commit();
             showSettings();
         });
+        turbo = new Setting(text("Mini-turbo", "Mini-turbo"), view -> {
+            preferences().edit().putInt("cheat_turbo", (preferences().getInt("cheat_turbo", 0) + 1) % 3).commit();
+            showSettings();
+        });
+        invincible = new Setting(text("Invincible", "Invincible"), view -> {
+            preferences().edit().putBoolean("cheat_invincible", !preferences().getBoolean("cheat_invincible", false)).commit();
+            showSettings();
+        });
+        rivals = new Setting(text("Opponents", "Adversaires"), view -> {
+            int now = preferences().getInt("cheat_rivals", 100);
+            preferences().edit().putInt("cheat_rivals", now >= 120 ? 100 : now + 10).commit();
+            showSettings();
+        });
+        course = new Setting(text("First Grand Prix track", "Premier circuit du Grand Prix"), view -> chooseCourse());
         textures = new Setting(text("HD textures", "Textures HD"), view -> choosePack());
         Setting buttons = new Setting(text("Touch buttons", "Boutons tactiles"),
                 view -> startActivity(new Intent(this, ControlsActivity.class)));
@@ -340,7 +358,7 @@ public final class LauncherActivity extends Activity {
         cheats.setShadowLayer(dp(4), 0, dp(1), Color.argb(200, 0, 0, 0));
         cheats.setText(text("Cheats", "Triches"));
         panel.addView(cheats, row(22));
-        addTiles(panel, wide, new Setting[][] {{item, endless}, {speed, unlock}});
+        addTiles(panel, wide, new Setting[][] {{course, unlock}, {item, endless}, {invincible, turbo}, {speed, rivals}});
         showSettings();
     }
 
@@ -358,6 +376,34 @@ public final class LauncherActivity extends Activity {
             }
             panel.addView(line, row(10));
         }
+    }
+
+    private static String courseName(int course) {
+        String[] names = french() ? new String[] {"Circuit Luigi", "Plage Peach", "Baby Park", "Désert Sec Sec",
+                "Pont Champignon", "Circuit Mario", "Paquebot Daisy", "Stade Waluigi",
+                "Royaume Sorbet", "Ville Champignon", "Circuit Yoshi", "Montagne DK",
+                "Colisée Wario", "Jungle Dino Dino", "Château de Bowser", "Route Arc-en-ciel"}
+                : new String[] {"Luigi Circuit", "Peach Beach", "Baby Park", "Dry Dry Desert",
+                "Mushroom Bridge", "Mario Circuit", "Daisy Cruiser", "Waluigi Stadium",
+                "Sherbet Land", "Mushroom City", "Yoshi Circuit", "DK Mountain",
+                "Wario Colosseum", "Dino Dino Jungle", "Bowser's Castle", "Rainbow Road"};
+        String[] cups = french() ? new String[] {"Coupe Champignon", "Coupe Fleur", "Coupe Étoile", "Coupe Spéciale"}
+                : new String[] {"Mushroom Cup", "Flower Cup", "Star Cup", "Special Cup"};
+        if (course < 1 || course > names.length) return text("Normal order", "Ordre normal");
+        return names[course - 1] + " (" + cups[(course - 1) / 4] + ")";
+    }
+
+    private void chooseCourse() {
+        String[] names = new String[17];
+        for (int i = 0; i < names.length; i++) names[i] = courseName(i);
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(text("First track of its cup", "Premier circuit de sa coupe"))
+                .setSingleChoiceItems(names, preferences().getInt("cheat_course", 0), (dialog, choice) -> {
+                    preferences().edit().putInt("cheat_course", choice).commit();
+                    showSettings();
+                    dialog.dismiss();
+                })
+                .setNegativeButton(text("Cancel", "Annuler"), null).show();
     }
 
     private void chooseItem() {
@@ -418,6 +464,20 @@ public final class LauncherActivity extends Activity {
         speed.value.setText(fast >= 150 ? text("Very fast (+50%)", "Très rapide (+50 %)")
                 : fast > 100 ? text("Fast (+25%)", "Rapide (+25 %)") : text("Normal", "Normale"));
         speed.value.setTextColor(fast > 100 ? MINT : GOLD);
+        int boost = preferences().getInt("cheat_turbo", 0);
+        String[] boosts = {text("Normal", "Normal"), text("Strong (x2)", "Puissant (x2)"), text("Very strong (x3)", "Très puissant (x3)")};
+        turbo.value.setText(boosts[boost]);
+        turbo.value.setTextColor(boost > 0 ? MINT : GOLD);
+        boolean shield = preferences().getBoolean("cheat_invincible", false);
+        invincible.value.setText(shield ? text("Yes", "Oui") : text("No", "Non"));
+        invincible.value.setTextColor(shield ? MINT : GOLD);
+        int others = preferences().getInt("cheat_rivals", 100);
+        rivals.value.setText(others >= 120 ? text("Very fast (+20%)", "Très rapides (+20 %)")
+                : others > 100 ? text("Fast (+10%)", "Rapides (+10 %)") : text("Normal", "Normaux"));
+        rivals.value.setTextColor(others > 100 ? MINT : GOLD);
+        int first = preferences().getInt("cheat_course", 0);
+        course.value.setText(courseName(first));
+        course.value.setTextColor(first > 0 ? MINT : GOLD);
     }
 
     private File packFolder() {

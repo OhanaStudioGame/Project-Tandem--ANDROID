@@ -29,6 +29,15 @@ constexpr uint32_t kSmallData = 0x803DB240, kSmallConstants = 0x803DE3E0;
 constexpr int kOrder[] = {5, 18, 12, 6, 0, 17, 1, 2, 19, 13, 3, 4, 15, 8, 7, 21, 11, 14, 10};
 constexpr uint32_t kSpeeds[] = {0x3F0, 0x3F4, 0x3F8, 0x3FC, 0x51C, 0x520, 0x524};
 
+constexpr uint32_t kStatusHigh = 0x570, kStatusLow = 0x574, kTurboLength = 0x5A0, kStar = 0xD4;
+constexpr uint32_t kTurboRunning = 0x200, kBoostHigh = 0x600, kBoostLow = 0x2002D000, kStarred = 0x40000;
+constexpr int kStarTime = 450, kStarGap = 5;
+constexpr float kStarSpeed = 1.2f;
+constexpr uint32_t kCourses = 0x8033C0B8;
+constexpr int kCourseSize = 12;
+constexpr uint8_t kCourseIds[16] = {0x24, 0x22, 0x21, 0x32, 0x28, 0x25, 0x23, 0x2A,
+                                    0x33, 0x29, 0x26, 0x2D, 0x2B, 0x2C, 0x2F, 0x31};
+
 struct Slot {
     uint32_t last = kNoItem;
     int wait = 0;
@@ -38,6 +47,9 @@ struct Slot {
 struct Speed {
     uint32_t body = 0;
     uint32_t written[std::size(kSpeeds)] = {};
+    float base[std::size(kSpeeds)] = {};
+    uint16_t turbo_written = 0;
+    int star_gap = 0;
 };
 Slot slots[kKarts][2];
 Speed speeds[kKarts];
@@ -155,17 +167,59 @@ void items(const CheatOptions& options, uint32_t manager, int karts, int kart, i
 }
 
 void speed(float factor, uint32_t body, Speed& state) {
-    if (state.body != body) state = {body, {}};
     for (size_t i = 0; i < std::size(kSpeeds); i++) {
         const uint32_t bits = mem_r32(body + kSpeeds[i]);
-        if (bits == state.written[i]) continue;
-        float value;
-        memcpy(&value, &bits, 4);
-        if (!std::isfinite(value) || value <= 0) continue;
-        value *= factor;
+        if (bits != state.written[i] || !state.base[i]) {
+            float value;
+            memcpy(&value, &bits, 4);
+            if (!std::isfinite(value) || value <= 0) continue;
+            state.base[i] = value;
+        }
+        const float value = state.base[i] * factor;
         memcpy(&state.written[i], &value, 4);
-        mem_w32(body + kSpeeds[i], state.written[i]);
+        if (state.written[i] != bits) mem_w32(body + kSpeeds[i], state.written[i]);
     }
+}
+
+bool star(uint32_t body, Speed& state, bool wanted) {
+    const uint32_t object = mem_r32(body + kStar);
+    if (!in_ram(object, 8)) return false;
+    const uint32_t status = mem_r32(body + kStatusLow);
+    const uint16_t time = mem_r16(object + 6);
+    const bool real = time > 0 && time <= kStarTime;
+    if (status & kStarred) {
+        if (real) {
+            state.star_gap = kStarGap;
+            return false;
+        }
+        if (wanted) mem_w16(object + 6, 0);
+        else mem_w32(body + kStatusLow, status & ~kStarred);
+        return wanted;
+    }
+    if (!wanted) return false;
+    if (state.star_gap > 0) {
+        --state.star_gap;
+        return false;
+    }
+    mem_w16(object + 6, 0);
+    mem_w32(body + kStatusLow, status | kStarred);
+    return true;
+}
+
+void player(const CheatOptions& options, uint32_t body, Speed& state, bool racing, bool paused) {
+    float factor = options.speed;
+    const uint32_t high = mem_r32(body + kStatusHigh), low = mem_r32(body + kStatusLow);
+    if (options.turbo > 0) {
+        const uint16_t length = mem_r16(body + kTurboLength);
+        if (length && length != state.turbo_written) {
+            state.turbo_written = uint16_t(std::min(length * (options.turbo + 1), 240));
+            mem_w16(body + kTurboLength, state.turbo_written);
+        }
+        if (high & kTurboRunning) factor *= options.turbo > 1 ? 1.3f : 1.15f;
+    }
+    if (options.invincible && !paused && star(body, state, racing) && !(high & kBoostHigh) && !(low & kBoostLow))
+        factor /= kStarSpeed;
+    speed(factor, body, state);
 }
 }  // namespace
 
@@ -184,10 +238,18 @@ void cheats_step(CheatOptions& options, const Race& race) {
     const int karts = std::clamp<int>(int16_t(mem_r16(info + kKartCount)), 0, kKarts);
     const bool racing = race.phase == kRunning && race.run_state == kRunningRace && !race.paused;
     for (int kart = 0; kart < karts; kart++) {
-        if (!mem_r32(info + kPads + kart * kKartInfoSize)) continue;
         const uint32_t body = mem_r32(ctrl + kBodies + kart * 4);
         if (!in_ram(body, 0x5C8)) continue;
-        if (options.speed != 1.0f) speed(options.speed, body, speeds[kart]);
+        if (speeds[kart].body != body) {
+            speeds[kart] = {};
+            speeds[kart].body = body;
+        }
+        if (!mem_r32(info + kPads + kart * kKartInfoSize)) {
+            if (options.rivals != 1.0f) speed(options.rivals, body, speeds[kart]);
+            continue;
+        }
+        if (options.speed != 1.0f || options.turbo > 0 || options.invincible)
+            player(options, body, speeds[kart], racing, race.paused);
         if (racing && kinds && in_ram(objects, 0x828) && (options.item >= 0 || options.endless)) {
             const int thrower = mem_r8(body + kDriver) == 0 ? 1 : 0;
             if (pressed) next_item(options, objects, kart, thrower, kinds);
@@ -205,6 +267,20 @@ unsigned cheats_notice(int& kind) {
     return value >> 8;
 }
 
+void cheats_course(int course) {
+    if (course < 1 || course > 16) return;
+    const int index = course - 1, first = index & ~3;
+    if (index == first) return;
+    const uint32_t from = kCourses + index * kCourseSize, to = kCourses + first * kCourseSize;
+    if (mem_r32(from) != kCourseIds[index] || mem_r32(to) != kCourseIds[first]) return;
+    for (int i = 0; i < kCourseSize; i += 4) {
+        const uint32_t chosen = mem_r32(from + i);
+        mem_w32(from + i, mem_r32(to + i));
+        mem_w32(to + i, chosen);
+    }
+    fprintf(stderr, "[cheats] course %d starts its cup\n", course);
+}
+
 void cheats_frame(const Race& race) {
     static CheatOptions options = [] {
         CheatOptions chosen;
@@ -215,11 +291,16 @@ void cheats_frame(const Race& race) {
         chosen.item = std::clamp(number("OHANA_ITEM", -1), -1, int(kKinds) - 1);
         chosen.endless = number("OHANA_ENDLESS", 0) == 1;
         chosen.speed = std::clamp(number("OHANA_SPEED", 100), 100, 150) / 100.0f;
-        fprintf(stderr, "[cheats] item=%d endless=%d speed=%.2f\n", chosen.item, chosen.endless, chosen.speed);
+        chosen.turbo = std::clamp(number("OHANA_TURBO", 0), 0, 2);
+        chosen.invincible = number("OHANA_INVINCIBLE", 0) == 1;
+        chosen.rivals = std::clamp(number("OHANA_RIVALS", 100), 100, 130) / 100.0f;
+        chosen.course = std::clamp(number("OHANA_COURSE", 0), 0, 16);
+        fprintf(stderr, "[cheats] item=%d endless=%d speed=%.2f turbo=%d invincible=%d rivals=%.2f course=%d\n", chosen.item,
+                chosen.endless, chosen.speed, chosen.turbo, chosen.invincible, chosen.rivals, chosen.course);
         return chosen;
     }();
-    if (options.item < 0 && !options.endless && options.speed == 1.0f) return;
-    cheats_step(options, race);
+    cheats_course(options.course);
+    if (options.racing()) cheats_step(options, race);
 }
 
 }  // namespace mkdd
