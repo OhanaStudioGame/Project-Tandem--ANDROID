@@ -5,6 +5,7 @@
 #include "race.h"
 #include "unlock.h"
 #include "cheats.h"
+#include "lan_inputs.h"
 #include "display_config.h"
 #include "gx/render_gl.h"
 extern "C" {
@@ -25,6 +26,7 @@ uint64_t state(const mkdd::Race& race) {
         (display_widescreen()?4u:0u) | (mkdd_online_menu_wide()?8u:0u);
 }
 uint64_t frame_state() {
+    mkdd::lan_inputs_install();
     mkdd::unlock_frame();
     const mkdd::Race race = mkdd::race_read();
     mkdd::cheats_frame(race);

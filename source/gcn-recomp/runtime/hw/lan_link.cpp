@@ -5,6 +5,8 @@ bool lan_link_start(const MacAddress&) { return false; }
 void lan_link_send(const uint8_t*, uint32_t) {}
 uint32_t lan_link_receive(uint8_t*, uint32_t) { return 0; }
 unsigned lan_link_peers() { return 0; }
+void lan_link_cast(const uint8_t*, uint32_t) {}
+uint32_t lan_link_take(uint8_t*, uint32_t) { return 0; }
 std::string lan_link_state() { return "-1"; }
 #else
 
@@ -37,8 +39,8 @@ std::string lan_link_state() { return "-1"; }
 
 namespace {
 using Clock = std::chrono::steady_clock;
-constexpr uint8_t kMagic[4] = {'O', 'T', 'L', '1'};
-constexpr uint8_t kHello = 1, kFrame = 2, kReply = 3, kAcknowledge = 4;
+constexpr uint8_t kMagic[4] = {'O', 'T', 'L', '2'};
+constexpr uint8_t kHello = 1, kFrame = 2, kReply = 3, kAcknowledge = 4, kCast = 5;
 constexpr uint16_t kPort = 47653;
 constexpr size_t kHeader = 19, kLargest = 1518, kQueue = 256, kWaiting = 128;
 constexpr auto kExpiry = std::chrono::seconds(12), kSweep = std::chrono::seconds(3), kSweeping = std::chrono::seconds(60);
@@ -85,7 +87,7 @@ int last_error = 0;
 std::atomic<bool> blocked{false};
 std::mutex mutex;
 std::vector<Peer> peers;
-std::deque<std::vector<uint8_t>> frames;
+std::deque<std::vector<uint8_t>> frames, messages;
 std::atomic<unsigned> peer_count{0}, dropped{0}, sent{0}, received{0}, repeated{0}, longest{0};
 
 void put32(uint8_t* at, uint32_t value) {
@@ -320,6 +322,10 @@ void accept_packet(const uint8_t* packet, size_t length, const Place& from) {
             peer->place = from;
             peer->seen = now;
         }
+        if (kind == kCast && length > kHeader) {
+            if (messages.size() >= kQueue) messages.pop_front();
+            messages.emplace_back(packet + kHeader, packet + length);
+        }
         if (kind == kAcknowledge) acknowledge(*peer, sequence, now);
         if (kind == kFrame && length > kHeader + 14 && frames.size() < kQueue) {
             send_packet(kAcknowledge, sequence, nullptr, 0, from);
@@ -482,6 +488,24 @@ uint32_t lan_link_receive(uint8_t* frame, uint32_t capacity) {
 }
 
 unsigned lan_link_peers() { return peer_count; }
+
+void lan_link_cast(const uint8_t* data, uint32_t length) {
+    if (length > kLargest) return;
+    std::lock_guard<std::mutex> lock(mutex);
+    for (const Peer& peer : peers) send_packet(kCast, 0, data, length, peer.place);
+}
+
+uint32_t lan_link_take(uint8_t* data, uint32_t capacity) {
+    std::lock_guard<std::mutex> lock(mutex);
+    while (!messages.empty()) {
+        const std::vector<uint8_t> message = std::move(messages.front());
+        messages.pop_front();
+        if (message.size() > capacity) continue;
+        memcpy(data, message.data(), message.size());
+        return uint32_t(message.size());
+    }
+    return 0;
+}
 
 std::string lan_link_state() {
     if (link_socket < 0) return "-1";

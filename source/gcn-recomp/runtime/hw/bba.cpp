@@ -39,6 +39,7 @@ struct Adapter {
     uint32_t sent = 0, received = 0;
 } adapter;
 bool enabled = false;
+AdapterExchange exchange;
 
 uint16_t read16(uint32_t at) { return uint16_t(adapter.memory[at] | adapter.memory[at + 1] << 8); }
 void write16(uint32_t at, uint16_t value) {
@@ -131,7 +132,8 @@ bool answer_address_request(const std::vector<uint8_t>& frame) {
 }
 
 void transmit() {
-    if (!adapter.outgoing.empty() && !answer_address_request(adapter.outgoing)) {
+    const bool kept = exchange.swallow && exchange.swallow(adapter.outgoing.data(), adapter.outgoing.size());
+    if (!adapter.outgoing.empty() && !kept && !answer_address_request(adapter.outgoing)) {
         lan_link_send(adapter.outgoing.data(), uint32_t(adapter.outgoing.size()));
         ++adapter.sent;
     }
@@ -165,6 +167,7 @@ bool store_frame() {
 }
 
 void poll() {
+    if (exchange.poll) exchange.poll();
     bool stored = false;
     if (adapter.memory[kControl] & kReceive) {
         for (;;) {
@@ -176,6 +179,7 @@ void poll() {
                 uint8_t frame[kLargestFrame];
                 const uint32_t length = lan_link_receive(frame, sizeof(frame));
                 if (!length) break;
+                if (exchange.refuse && exchange.refuse(frame, length)) continue;
                 adapter.incoming.assign(frame, frame + length);
             }
             if (!store_frame()) break;
@@ -259,6 +263,14 @@ bool hex_address(const char* text, MacAddress& mac) {
 }  // namespace
 
 bool bba_enabled() { return enabled; }
+
+void bba_set_exchange(const AdapterExchange& chosen) { exchange = chosen; }
+
+void bba_deliver(std::vector<uint8_t> frame) {
+    if (adapter.local.size() < 32) adapter.local.push_back(std::move(frame));
+}
+
+void bba_own_address(uint8_t* mac) { memcpy(mac, adapter.mac.data(), adapter.mac.size()); }
 
 void bba_init() {
     const char* setting = getenv("OHANA_LAN");
