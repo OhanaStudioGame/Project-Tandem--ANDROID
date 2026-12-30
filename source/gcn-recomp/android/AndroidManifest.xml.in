@@ -1,5 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="@TANDEM_ANDROID_APPLICATION_ID@">
+    <uses-permission android:name="android.permission.VIBRATE" />
     @GCN_ANDROID_NETWORK_PERMISSION@
     @GCN_ANDROID_FEATURE@
     <application android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"

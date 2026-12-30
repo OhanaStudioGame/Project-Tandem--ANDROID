@@ -4,6 +4,7 @@
 #include "pad.h"
 #include "../replay_audit.h"
 #include <atomic>
+#include <chrono>
 #include <mutex>
 
 PadState g_pads[4];
@@ -34,7 +35,31 @@ static PadState pad_get(int chan) {
 static uint32_t g_outbuf[4], g_poll, g_comcsr, g_sisr, g_exilk;
 static uint8_t g_iobuf[128];
 static bool g_busy;
-void pad_publish_motors() {for(unsigned i=0;i<4;++i)g_motor_output[i].store(g_outbuf[i]);}
+static std::mutex g_motor_mutex;
+static int64_t g_motor_since, g_motor_total;
+static int64_t motor_clock() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+static void motor_store(int chan, uint32_t v) {
+    g_motor_output[chan].store(v);
+    if (chan != 0) return;
+    const bool on = pad_motor(0);
+    std::lock_guard<std::mutex> lock(g_motor_mutex);
+    if (on == (g_motor_since != 0)) return;
+    const int64_t now = motor_clock();
+    if (on) {
+        g_motor_since = now;
+    } else {
+        g_motor_total += now - g_motor_since;
+        g_motor_since = 0;
+    }
+}
+int64_t pad_motor_time() {
+    std::lock_guard<std::mutex> lock(g_motor_mutex);
+    return g_motor_total + (g_motor_since ? motor_clock() - g_motor_since : 0);
+}
+void pad_publish_motors() {for(unsigned i=0;i<4;++i)motor_store(i,g_outbuf[i]);}
 
 enum { CSR_TSTART = 1u, CSR_RDSTINTMSK = 1u << 27, CSR_RDSTINT = 1u << 28, CSR_COMERR = 1u << 29,
        CSR_TCINTMSK = 1u << 30, CSR_TCINT = 1u << 31 };
@@ -167,7 +192,7 @@ void si_write32(uint32_t off, uint32_t v) {
         int chan = off / 12, reg = (off % 12) / 4;
         if (reg == 0) {
             g_outbuf[chan] = v;
-            if(!g_replay_guard || g_replay_guard->publish_outputs)g_motor_output[chan].store(v);
+            if(!g_replay_guard || g_replay_guard->publish_outputs)motor_store(chan,v);
         }
         return;
     }

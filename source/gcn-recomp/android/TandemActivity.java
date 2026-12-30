@@ -26,6 +26,8 @@ public class TandemActivity extends NativeActivity {
     private static final int EOS_CONFIG_REQUEST = 18002;
 
     private InputManager inputManager;
+    private Vibration vibration;
+    private boolean focused;
     private final InputManager.InputDeviceListener controllers = new InputManager.InputDeviceListener() {
         @Override public void onInputDeviceAdded(int id) { publishControllerPresence(); }
         @Override public void onInputDeviceChanged(int id) { controllerChanged(id); }
@@ -54,6 +56,10 @@ public class TandemActivity extends NativeActivity {
         } catch (android.system.ErrnoException | java.io.IOException e) {
             android.util.Log.w("OhanaTurbo", "start", e);
         }
+        vibration = new Vibration(Vibration.level(getSharedPreferences("tandem", MODE_PRIVATE)), new Vibration.Motor() {
+            @Override public long time() { return nativeMotorTime(); }
+            @Override public void log(String line) { nativeVibrationLog(line); }
+        });
         super.onCreate(state);
         inputManager = (InputManager) getSystemService(INPUT_SERVICE);
         inputManager.registerInputDeviceListener(controllers, new Handler(Looper.getMainLooper()));
@@ -77,6 +83,27 @@ public class TandemActivity extends NativeActivity {
     }
 
     @Override
+    protected void onPause() {
+        vibration.stop();
+        super.onPause();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        focused = hasFocus;
+        if (hasFocus) startVibration();
+        else vibration.stop();
+    }
+
+    private void startVibration() {
+        InputDevice controller = controller();
+        if (controller != null && controller.getVibrator().hasVibrator())
+            vibration.start(controller.getVibrator(), "controller");
+        else vibration.start(Vibration.phone(this), "phone");
+    }
+
+    @Override
     protected void onDestroy() {
         inputManager.unregisterInputDeviceListener(controllers);
         super.onDestroy();
@@ -88,6 +115,11 @@ public class TandemActivity extends NativeActivity {
     }
 
     private void publishControllerPresence() {
+        nativeGamepadPresence(controller() != null);
+        if (focused) startVibration();
+    }
+
+    private InputDevice controller() {
         for (int id : inputManager.getInputDeviceIds()) {
             InputDevice device = inputManager.getInputDevice(id);
             if (device == null || device.isVirtual()) continue;
@@ -95,11 +127,10 @@ public class TandemActivity extends NativeActivity {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !device.isExternal()) continue;
             if (device.supportsSource(InputDevice.SOURCE_GAMEPAD) ||
                     device.supportsSource(InputDevice.SOURCE_JOYSTICK)) {
-                nativeGamepadPresence(true);
-                return;
+                return device;
             }
         }
-        nativeGamepadPresence(false);
+        return null;
     }
 
     private String nativeLibraryDirectory() {
@@ -132,6 +163,8 @@ public class TandemActivity extends NativeActivity {
 
     private static native void nativeGamepadChanged(int deviceId);
     private static native void nativeGamepadPresence(boolean connected);
+    private static native long nativeMotorTime();
+    private static native void nativeVibrationLog(String line);
 
     public void openEosConfigPicker() {
         runOnUiThread(new Runnable() {

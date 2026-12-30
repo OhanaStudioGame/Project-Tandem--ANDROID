@@ -67,6 +67,7 @@ public final class LauncherActivity extends Activity {
     private Setting sharpness;
     private Setting fill;
     private Setting unlock;
+    private Setting vibration;
     private Setting textures;
     private static boolean importing;
     private static int imported;
@@ -305,6 +306,12 @@ public final class LauncherActivity extends Activity {
             preferences().edit().putBoolean("unlock_all", !preferences().getBoolean("unlock_all", false)).commit();
             showSettings();
         });
+        vibration = new Setting(text("Vibration", "Vibrations"), view -> {
+            int level = (Vibration.level(preferences()) + 1) % Vibration.LEVELS;
+            preferences().edit().putInt("vibration", level).commit();
+            Vibration.sample(this, level);
+            showSettings();
+        });
         textures = new Setting(text("HD textures", "Textures HD"), view -> choosePack());
         Setting buttons = new Setting(text("Touch buttons", "Boutons tactiles"),
                 view -> startActivity(new Intent(this, ControlsActivity.class)));
@@ -314,7 +321,7 @@ public final class LauncherActivity extends Activity {
         restore.value.setText(text("Bring it back", "Le remettre"));
         log = new Setting(text("Log", "Journal"), view -> saveLog());
         log.value.setText(text("Save the last game's log", "Enregistrer celui de la dernière partie"));
-        Setting[][] pairs = {{sharpness, fill}, {textures, buttons}, {unlock, log}, {background, restore}};
+        Setting[][] pairs = {{sharpness, fill}, {textures, buttons}, {vibration, unlock}, {background, restore}, {log}};
         for (Setting[] pair : pairs) {
             if (!wide) {
                 for (Setting setting : pair) panel.addView(setting.view, row(10));
@@ -355,6 +362,8 @@ public final class LauncherActivity extends Activity {
         sharpness.value.setText(scales[preferences().getInt("picture_scale", 1)]);
         String[] fills = {text("Blurred sides", "Côtés floutés"), text("Stretched", "Image étirée"), text("Black bars", "Bandes noires")};
         fill.value.setText(fills[preferences().getInt("menu_fill", 0)]);
+        String[] levels = {text("Off", "Non"), text("Light", "Légères"), text("Medium", "Moyennes"), text("Strong", "Fortes")};
+        vibration.value.setText(levels[Vibration.level(preferences())]);
         showPack();
         boolean on = preferences().getBoolean("unlock_all", false);
         unlock.value.setText(on ? text("Yes", "Oui") : text("No", "Non"));

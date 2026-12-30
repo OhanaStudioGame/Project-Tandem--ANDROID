@@ -1091,6 +1091,19 @@ Java_com_ethannicholas_mkdd_TandemActivity_nativeGamepadPresence(JNIEnv*, jclass
     physical_controller_connected.store(connected == JNI_TRUE, std::memory_order_relaxed);
 }
 
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_ethannicholas_mkdd_TandemActivity_nativeMotorTime(JNIEnv*, jclass) {
+    return pad_motor_time();
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_ethannicholas_mkdd_TandemActivity_nativeVibrationLog(JNIEnv* env, jclass, jstring line) {
+    const char* text = env->GetStringUTFChars(line, nullptr);
+    if (!text) return;
+    fprintf(stderr, "[vibration] %s\n", text);
+    env->ReleaseStringUTFChars(line, text);
+}
+
 void android_main(android_app* app) {
 #ifdef GCN_ANDROID_EOS
     // TANDEM_K057C_ONLINE

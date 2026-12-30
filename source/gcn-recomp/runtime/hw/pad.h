@@ -22,4 +22,5 @@ std::array<PadState,4> pad_capture_states();
 // Whether the game has the pad's rumble motor running: the low bits of the poll command
 // in the channel's output buffer (PADControlMotor).
 bool pad_motor(int chan);
+int64_t pad_motor_time();
 void pad_publish_motors(); // publish corrected device outputs once after replay
