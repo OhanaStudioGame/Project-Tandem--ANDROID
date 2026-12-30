@@ -21,7 +21,7 @@ javac -source 11 -target 11 -Xlint:-options -classpath "$platform" -d "$stage/cl
 "$tools/d8" --release --min-api 29 --lib "$platform" --output "$stage" $(find "$stage/classes" -name '*.class')
 "$tools/aapt2" compile --dir "$root/gcn-recomp/android/res" -o "$stage/res.zip"
 "$tools/aapt2" link -o "$stage/base.apk" -I "$platform" --manifest "$build/AndroidManifest.xml" \
-  --min-sdk-version 29 --target-sdk-version 33 --version-code "$number" --version-name "europe-$number" "$stage/res.zip"
+  --min-sdk-version 29 --target-sdk-version 33 --version-code "$number" --version-name "1.$number" "$stage/res.zip"
 cp "$build/libmkdd.so" "$stage/lib/arm64-v8a/"
 "$ndk"/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf -d "$stage/lib/arm64-v8a/libmkdd.so" | grep -E 'NEEDED|SONAME'
 "$ndk"/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm -D --defined-only "$stage/lib/arm64-v8a/libmkdd.so" > "$stage/symbols.txt"
@@ -31,6 +31,6 @@ done < "$root/tools/engine-symbols.txt"
 "$ndk"/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip --strip-unneeded "$stage/lib/arm64-v8a/libmkdd.so"
 (cd "$stage" && zip -q -0 base.apk lib/arm64-v8a/libmkdd.so && zip -q base.apk classes.dex)
 "$tools/zipalign" -f -P 16 4 "$stage/base.apk" "$stage/aligned.apk"
-"$tools/apksigner" sign --ks "$root/tools/debug.keystore" --ks-pass pass:android --out "$build/tandem-europe.apk" "$stage/aligned.apk"
-"$tools/apksigner" verify --print-certs "$build/tandem-europe.apk"
-"$tools/aapt2" dump badging "$build/tandem-europe.apk" | head -20
+"$tools/apksigner" sign --ks "$root/tools/debug.keystore" --ks-pass pass:android --out "$build/ohana-turbo.apk" "$stage/aligned.apk"
+"$tools/apksigner" verify --print-certs "$build/ohana-turbo.apk"
+"$tools/aapt2" dump badging "$build/ohana-turbo.apk" | head -20

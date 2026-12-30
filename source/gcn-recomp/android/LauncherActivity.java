@@ -11,14 +11,18 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.content.res.ColorStateList;
+import android.content.res.Configuration;
+import android.text.TextUtils;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.Space;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
 import android.provider.OpenableColumns;
 import android.view.Gravity;
 import android.view.View;
-import android.view.WindowInsets;
-import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -40,11 +44,16 @@ public final class LauncherActivity extends Activity {
     private static final int SAVE_LOG = 3;
     private static final String DISC = "GM4P01";
 
-    private TextView gameState;
-    private TextView isoState;
+    private static final int INK = Color.rgb(30, 20, 80);
+    private static final int GOLD = Color.rgb(255, 200, 48);
+    private static final int MINT = Color.rgb(112, 232, 176);
+
+    private Step gameStep;
+    private Step isoStep;
     private TextView message;
-    private Button play;
-    private Button log;
+    private TextView play;
+    private TextView log;
+    private String notice = "";
     private boolean copying;
 
     private static boolean french() {
@@ -59,46 +68,185 @@ public final class LauncherActivity extends Activity {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
+    private final class Step {
+        final LinearLayout view = new LinearLayout(LauncherActivity.this);
+        final TextView mark = label(20, INK);
+        final TextView state = label(14, Color.rgb(214, 206, 236));
+        final TextView action = label(14, GOLD);
+
+        Step(String name, View.OnClickListener listener) {
+            view.setGravity(Gravity.CENTER_VERTICAL);
+            view.setPadding(dp(14), dp(10), dp(16), dp(10));
+            view.setMinimumHeight(dp(64));
+            view.setBackground(surface(Color.argb(214, 30, 20, 72), 18, Color.argb(60, 255, 255, 255)));
+            view.setOnClickListener(listener);
+            mark.setGravity(Gravity.CENTER);
+            mark.setTypeface(Typeface.DEFAULT_BOLD);
+            view.addView(mark, new LinearLayout.LayoutParams(dp(38), dp(38)));
+            LinearLayout texts = new LinearLayout(LauncherActivity.this);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            TextView title = label(17, Color.WHITE);
+            title.setTypeface(Typeface.DEFAULT_BOLD);
+            title.setText(name);
+            texts.addView(title);
+            state.setMaxLines(2);
+            state.setEllipsize(TextUtils.TruncateAt.END);
+            texts.addView(state);
+            LinearLayout.LayoutParams middle = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
+            middle.setMarginStart(dp(12));
+            middle.setMarginEnd(dp(10));
+            view.addView(texts, middle);
+            action.setTypeface(Typeface.DEFAULT_BOLD);
+            view.addView(action);
+        }
+
+        void show(boolean done, String number, String detail) {
+            mark.setText(done ? "\u2713" : number);
+            GradientDrawable circle = new GradientDrawable();
+            circle.setShape(GradientDrawable.OVAL);
+            circle.setColor(done ? MINT : GOLD);
+            mark.setBackground(circle);
+            state.setText(detail);
+            action.setText(done ? text("Change", "Changer") : text("Choose", "Choisir"));
+        }
+    }
+
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        build();
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration configuration) {
+        super.onConfigurationChanged(configuration);
+        build();
+        refresh();
+    }
+
+    private void build() {
+        boolean wide = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(INK);
+        ImageView scene = new ImageView(this);
+        scene.setImageResource(drawable("launcher_scene"));
+        scene.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        scene.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        root.addView(scene, new FrameLayout.LayoutParams(-1, -1));
+
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(drawable("launcher_logo"));
+        logo.setAdjustViewBounds(true);
+        logo.setContentDescription("Ohana Turbo");
+
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        gameStep = new Step(text("Game file", "Fichier du jeu"), view -> pick(PICK_GAME));
+        panel.addView(gameStep.view, row(0));
+        isoStep = new Step(text("PAL disc", "Disque PAL"), view -> pick(PICK_ISO));
+        panel.addView(isoStep.view, row(10));
+        message = label(15, Color.WHITE);
+        message.setPadding(dp(14), dp(10), dp(14), dp(10));
+        message.setBackground(surface(Color.rgb(176, 34, 66), 14, 0));
+        panel.addView(message, row(10));
+        notice(notice);
+
+        play = label(24, INK);
+        play.setText(text("PLAY", "JOUER"));
+        play.setTypeface(Typeface.create("sans-serif-black", Typeface.BOLD_ITALIC));
+        play.setLetterSpacing(.06f);
+        play.setGravity(Gravity.CENTER);
+        play.setMinHeight(dp(66));
+        play.setClickable(true);
+        play.setFocusable(true);
+        play.setAccessibilityDelegate(new ButtonRole());
+        play.setOnClickListener(view -> startActivity(new Intent(this, TandemActivity.class)));
+        panel.addView(play, row(14));
+
+        log = label(15, Color.WHITE);
+        log.setText(text("Save the log", "Enregistrer le journal"));
+        log.setGravity(Gravity.CENTER);
+        log.setMinHeight(dp(48));
+        log.setAccessibilityDelegate(new ButtonRole());
+        log.setBackground(new RippleDrawable(ColorStateList.valueOf(Color.argb(70, 255, 255, 255)),
+                surface(Color.argb(150, 30, 20, 72), 14, 0), null));
+        log.setOnClickListener(view -> saveLog());
+        panel.addView(log, row(10));
+
         LinearLayout page = new LinearLayout(this);
-        page.setOrientation(LinearLayout.VERTICAL);
-        page.setPadding(dp(24), dp(24), dp(24), dp(24));
-
-        TextView title = label(26, Color.WHITE);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setText("Tandem Europe");
-        page.addView(title);
-
-        page.addView(button(text("1. Choose the game file (.jeu)", "1. Choisir le fichier du jeu (.jeu)"), false, view -> pick(PICK_GAME)), row(20));
-        gameState = label(15, Color.rgb(190, 205, 222));
-        page.addView(gameState, row(6));
-
-        page.addView(button(text("2. Choose your PAL ISO", "2. Choisir ton ISO PAL"), false, view -> pick(PICK_ISO)), row(18));
-        isoState = label(15, Color.rgb(190, 205, 222));
-        page.addView(isoState, row(6));
-
-        play = button(text("Play", "Jouer"), true, view -> startActivity(new Intent(this, TandemActivity.class)));
-        page.addView(play, row(26));
-
-        log = button(text("Save the log", "Enregistrer le journal"), false, view -> saveLog());
-        page.addView(log, row(14));
-
-        message = label(15, Color.rgb(255, 196, 120));
-        page.addView(message, row(14));
-
+        page.setPadding(dp(20), dp(wide ? 12 : 28), dp(20), dp(12));
+        if (wide) {
+            page.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams left = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.1f);
+            left.gravity = Gravity.TOP;
+            left.setMarginEnd(dp(28));
+            page.addView(logo, left);
+            page.addView(panel, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        } else {
+            page.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams top = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            page.addView(logo, top);
+            Space space = new Space(this);
+            page.addView(space, new LinearLayout.LayoutParams(1, 0, 1));
+            page.addView(panel, row(16));
+        }
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
-        scroll.setBackgroundColor(Color.rgb(3, 21, 47));
+        scroll.setVerticalScrollBarEnabled(false);
         scroll.addView(page);
         scroll.setOnApplyWindowInsetsListener((view, insets) -> {
-            view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
-                    insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+            int left = insets.getSystemWindowInsetLeft();
+            int top = insets.getSystemWindowInsetTop();
+            int right = insets.getSystemWindowInsetRight();
+            if (insets.getDisplayCutout() != null) {
+                left = Math.max(left, insets.getDisplayCutout().getSafeInsetLeft());
+                top = Math.max(top, insets.getDisplayCutout().getSafeInsetTop());
+                right = Math.max(right, insets.getDisplayCutout().getSafeInsetRight());
+            }
+            view.setPadding(left, top, right, insets.getSystemWindowInsetBottom());
             return insets;
         });
-        setContentView(scroll);
-        getWindow().getDecorView().setBackgroundColor(Color.rgb(3, 21, 47));
+        root.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
+        setContentView(root);
+    }
+
+    private static final class ButtonRole extends View.AccessibilityDelegate {
+        @Override
+        public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
+            super.onInitializeAccessibilityNodeInfo(host, info);
+            info.setClassName("android.widget.Button");
+        }
+    }
+
+    private int drawable(String name) {
+        return getResources().getIdentifier(name, "drawable", getPackageName());
+    }
+
+    private GradientDrawable surface(int color, int radius, int border) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setCornerRadius(dp(radius));
+        shape.setColor(color);
+        if (border != 0) shape.setStroke(dp(1), border);
+        return shape;
+    }
+
+    private void notice(String value) {
+        notice = value;
+        message.setText(value);
+        message.setVisibility(value.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    private void enablePlay(boolean enabled) {
+        play.setEnabled(enabled);
+        play.setTextColor(enabled ? INK : Color.rgb(190, 182, 214));
+        GradientDrawable shape = enabled
+                ? new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                        new int[] {Color.rgb(255, 233, 110), Color.rgb(255, 158, 32)})
+                : surface(Color.argb(214, 52, 42, 92), 20, 0);
+        shape.setCornerRadius(dp(20));
+        if (enabled) shape.setStroke(dp(3), Color.WHITE);
+        play.setBackground(new RippleDrawable(ColorStateList.valueOf(Color.argb(90, 255, 255, 255)), shape, null));
     }
 
     @Override
@@ -106,9 +254,7 @@ public final class LauncherActivity extends Activity {
         super.onResume();
         refresh();
         String error = readError();
-        if (error != null) {
-            message.setText(text("Last start failed: ", "Le dernier lancement a échoué : ") + error);
-        }
+        if (error != null) notice(text("Last start failed: ", "Le dernier lancement a échoué : ") + error);
     }
 
     private LinearLayout.LayoutParams row(int top) {
@@ -122,25 +268,6 @@ public final class LauncherActivity extends Activity {
         TextView view = new TextView(this);
         view.setTextSize(size);
         view.setTextColor(color);
-        return view;
-    }
-
-    private Button button(String name, boolean primary, View.OnClickListener action) {
-        Button view = new Button(this);
-        view.setText(name);
-        view.setAllCaps(false);
-        view.setTextSize(17);
-        view.setGravity(Gravity.CENTER);
-        view.setMinHeight(dp(56));
-        view.setTextColor(new ColorStateList(new int[][] {{-android.R.attr.state_enabled}, {}},
-                new int[] {Color.rgb(120, 136, 156), primary ? Color.rgb(3, 21, 47) : Color.WHITE}));
-        GradientDrawable shape = new GradientDrawable();
-        shape.setCornerRadius(dp(14));
-        shape.setColor(new ColorStateList(new int[][] {{-android.R.attr.state_enabled}, {}},
-                new int[] {Color.rgb(18, 38, 66), primary ? Color.rgb(255, 205, 66) : Color.rgb(28, 58, 98)}));
-        view.setBackground(new RippleDrawable(ColorStateList.valueOf(Color.argb(70, 255, 255, 255)), shape, null));
-        view.setStateListAnimator(null);
-        view.setOnClickListener(action);
         return view;
     }
 
@@ -180,16 +307,15 @@ public final class LauncherActivity extends Activity {
 
     private void refresh() {
         boolean ready = gameReady();
-        gameState.setText(copying ? text("Copying…", "Copie en cours…")
+        gameStep.show(ready && !copying, "1", copying ? text("Copying\u2026", "Copie en cours\u2026")
                 : ready ? text("Ready", "Prêt")
-                : game().isFile() ? text("Made for another version of this app. Choose the new one.",
-                        "Fait pour une autre version de l'appli. Choisis le nouveau.")
-                : text("Not chosen yet", "Pas encore choisi"));
+                : game().isFile() ? text("Made for another version of this app", "Fait pour une autre version de l'appli")
+                : "tandem-europe.jeu");
         String iso = preferences().getString("iso_name", null);
         boolean hasIso = iso != null && preferences().getString("iso_uri", null) != null;
-        isoState.setText(hasIso ? iso : text("Not chosen yet", "Pas encore choisie"));
-        play.setEnabled(ready && hasIso && !copying);
-        log.setEnabled(new File(getFilesDir(), "journal.txt").isFile());
+        isoStep.show(hasIso, "2", hasIso ? iso : text("Your .iso file", "Ton fichier .iso"));
+        enablePlay(ready && hasIso && !copying);
+        log.setVisibility(new File(getFilesDir(), "journal.txt").isFile() ? View.VISIBLE : View.GONE);
     }
 
     private String readError() {
@@ -218,7 +344,7 @@ public final class LauncherActivity extends Activity {
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("text/plain");
-        intent.putExtra(Intent.EXTRA_TITLE, "journal-tandem.txt");
+        intent.putExtra(Intent.EXTRA_TITLE, "journal-ohana-turbo.txt");
         startActivityForResult(intent, SAVE_LOG);
     }
 
@@ -226,7 +352,7 @@ public final class LauncherActivity extends Activity {
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
         if (result != RESULT_OK || data == null || data.getData() == null) return;
-        message.setText("");
+        notice("");
         Uri uri = data.getData();
         if (request == PICK_GAME) importGame(uri);
         else if (request == PICK_ISO) selectIso(uri);
@@ -272,7 +398,7 @@ public final class LauncherActivity extends Activity {
             String outcome = error;
             runOnUiThread(() -> {
                 copying = false;
-                if (outcome != null) message.setText(outcome);
+                if (outcome != null) notice(outcome);
                 refresh();
             });
         }).start();
@@ -289,25 +415,25 @@ public final class LauncherActivity extends Activity {
                 count += read;
             }
         } catch (IOException | RuntimeException e) {
-            message.setText(text("Could not read this file: ", "Impossible de lire ce fichier : ") + e.getMessage());
+            notice(text("Could not read this file: ", "Impossible de lire ce fichier : ") + e.getMessage());
             return;
         }
         String id = new String(header, 0, 6, StandardCharsets.ISO_8859_1);
         boolean disc = (header[28] & 255) == 0xC2 && (header[29] & 255) == 0x33
                 && (header[30] & 255) == 0x9F && (header[31] & 255) == 0x3D;
         if (!disc) {
-            message.setText(text("This is not an uncompressed GameCube ISO.", "Ce n'est pas une ISO GameCube non compressée."));
+            notice(text("This is not an uncompressed GameCube ISO.", "Ce n'est pas une ISO GameCube non compressée."));
             return;
         }
         if (!id.equals(DISC)) {
-            message.setText(text("This ISO is ", "Cette ISO est ") + id + text(". The European one (", ". Il faut l'européenne (")
+            notice(text("This ISO is ", "Cette ISO est ") + id + text(". The European one (", ". Il faut l'européenne (")
                     + DISC + text(") is needed.", ")."));
             return;
         }
         try {
             getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
         } catch (SecurityException e) {
-            message.setText(text("Pick the ISO from the phone's Files app.", "Choisis l'ISO depuis l'appli Fichiers du téléphone."));
+            notice(text("Pick the ISO from the phone's Files app.", "Choisis l'ISO depuis l'appli Fichiers du téléphone."));
             return;
         }
         String name = "ISO";
@@ -331,7 +457,7 @@ public final class LauncherActivity extends Activity {
             }
             Toast.makeText(this, text("Log saved", "Journal enregistré"), Toast.LENGTH_LONG).show();
         } catch (IOException | RuntimeException e) {
-            message.setText(text("Could not save the log: ", "Impossible d'enregistrer le journal : ") + e.getMessage());
+            notice(text("Could not save the log: ", "Impossible d'enregistrer le journal : ") + e.getMessage());
         }
     }
 }

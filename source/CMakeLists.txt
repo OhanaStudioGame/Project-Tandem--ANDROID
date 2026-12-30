@@ -45,7 +45,7 @@ message(STATUS "Online build compatibility: ${MKDD_BUILD_ID}")
 gcn_add_game(
   NAME mkdd
   TITLE "Mario Kart: Double Dash!!"
-  LABEL "Tandem Europe"
+  LABEL "Ohana Turbo"
   DISC_ID GM4P01
   DOL_SHA1 f3bf225dd81cd9eb094fa9f8415f95f6bbcb9d10
   SYMBOLS ${CMAKE_SOURCE_DIR}/analysis/symbols.txt
