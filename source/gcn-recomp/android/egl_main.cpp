@@ -994,6 +994,7 @@ void update_item_button() {
     if (!enabled) return;
     touch_controls::item_shown = (performance::scene.load(std::memory_order_relaxed) & 2) != 0;
     if (!touch_controls::item_shown) touch_controls::item_down = false;
+    android_gamepad_item_shoulder(touch_controls::item_shown);
     const bool clicked = android_gamepad_take_item();
     const bool pressed = clicked || taps != touch_controls::item_taps;
     taps = touch_controls::item_taps;
