@@ -6,6 +6,7 @@ import android.content.pm.ActivityInfo;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.net.Uri;
+import android.net.wifi.WifiManager;
 import android.hardware.input.InputManager;
 import android.os.Handler;
 import android.os.Looper;
@@ -25,7 +26,12 @@ public class TandemActivity extends NativeActivity {
     private static final int ISO_REQUEST = 18001;
     private static final int EOS_CONFIG_REQUEST = 18002;
 
+    static final String MULTIPLAYER = "multiplayer";
+
     private InputManager inputManager;
+    private boolean multiplayer;
+    private WifiManager.WifiLock wifi;
+    private WifiManager.MulticastLock multicast;
     private Vibration vibration;
     private boolean focused;
     private final InputManager.InputDeviceListener controllers = new InputManager.InputDeviceListener() {
@@ -44,22 +50,19 @@ public class TandemActivity extends NativeActivity {
                     String.valueOf(getSharedPreferences("tandem", MODE_PRIVATE).getInt("menu_fill", 0)), true);
             android.system.Os.setenv("OHANA_SCALE",
                     String.valueOf(getSharedPreferences("tandem", MODE_PRIVATE).getInt("picture_scale", 1) + 1), true);
-            android.system.Os.setenv("OHANA_UNLOCK",
-                    getSharedPreferences("tandem", MODE_PRIVATE).getBoolean("unlock_all", false) ? "1" : "0", true);
-            android.system.Os.setenv("OHANA_ITEM",
-                    String.valueOf(getSharedPreferences("tandem", MODE_PRIVATE).getInt("cheat_item", -1)), true);
-            android.system.Os.setenv("OHANA_ENDLESS",
-                    getSharedPreferences("tandem", MODE_PRIVATE).getBoolean("cheat_endless", false) ? "1" : "0", true);
-            android.system.Os.setenv("OHANA_SPEED",
-                    String.valueOf(getSharedPreferences("tandem", MODE_PRIVATE).getInt("cheat_speed", 100)), true);
-            android.system.Os.setenv("OHANA_TURBO",
-                    String.valueOf(getSharedPreferences("tandem", MODE_PRIVATE).getInt("cheat_turbo", 0)), true);
-            android.system.Os.setenv("OHANA_INVINCIBLE",
-                    getSharedPreferences("tandem", MODE_PRIVATE).getBoolean("cheat_invincible", false) ? "1" : "0", true);
-            android.system.Os.setenv("OHANA_RIVALS",
-                    String.valueOf(getSharedPreferences("tandem", MODE_PRIVATE).getInt("cheat_rivals", 100)), true);
-            android.system.Os.setenv("OHANA_COURSE",
-                    String.valueOf(getSharedPreferences("tandem", MODE_PRIVATE).getInt("cheat_course", 0)), true);
+            android.content.SharedPreferences chosen = getSharedPreferences("tandem", MODE_PRIVATE);
+            multiplayer = getIntent().getBooleanExtra(MULTIPLAYER, false);
+            boolean cheats = !multiplayer;
+            android.system.Os.setenv("OHANA_LAN", multiplayer ? "1" : "0", true);
+            android.system.Os.setenv("OHANA_LAN_MAC", address(chosen), true);
+            android.system.Os.setenv("OHANA_UNLOCK", multiplayer || chosen.getBoolean("unlock_all", false) ? "1" : "0", true);
+            android.system.Os.setenv("OHANA_ITEM", String.valueOf(cheats ? chosen.getInt("cheat_item", -1) : -1), true);
+            android.system.Os.setenv("OHANA_ENDLESS", cheats && chosen.getBoolean("cheat_endless", false) ? "1" : "0", true);
+            android.system.Os.setenv("OHANA_SPEED", String.valueOf(cheats ? chosen.getInt("cheat_speed", 100) : 100), true);
+            android.system.Os.setenv("OHANA_TURBO", String.valueOf(cheats ? chosen.getInt("cheat_turbo", 0) : 0), true);
+            android.system.Os.setenv("OHANA_INVINCIBLE", cheats && chosen.getBoolean("cheat_invincible", false) ? "1" : "0", true);
+            android.system.Os.setenv("OHANA_RIVALS", String.valueOf(cheats ? chosen.getInt("cheat_rivals", 100) : 100), true);
+            android.system.Os.setenv("OHANA_COURSE", String.valueOf(cheats ? chosen.getInt("cheat_course", 0) : 0), true);
             java.io.File textures = new java.io.File(getFilesDir(), "hd-textures");
             boolean hd = textures.isDirectory() && getSharedPreferences("tandem", MODE_PRIVATE).getBoolean("hd_textures", true);
             android.system.Os.setenv("MKDD_HD_DIR", textures.getPath(), true);
@@ -80,6 +83,39 @@ public class TandemActivity extends NativeActivity {
         publishControllerPresence();
     }
 
+    private static String address(android.content.SharedPreferences preferences) {
+        String saved = preferences.getString("lan_address", null);
+        if (saved != null) return saved;
+        byte[] part = new byte[3];
+        new java.security.SecureRandom().nextBytes(part);
+        String address = String.format(java.util.Locale.ROOT, "00:09:bf:%02x:%02x:%02x", part[0] & 0xFF, part[1] & 0xFF, part[2] & 0xFF);
+        preferences.edit().putString("lan_address", address).commit();
+        return address;
+    }
+
+    private void holdWifi() {
+        if (!multiplayer) return;
+        try {
+            WifiManager manager = (WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+            if (wifi == null) {
+                wifi = manager.createWifiLock(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                        ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY : WifiManager.WIFI_MODE_FULL_HIGH_PERF, "ohana-turbo");
+                wifi.setReferenceCounted(false);
+                multicast = manager.createMulticastLock("ohana-turbo");
+                multicast.setReferenceCounted(false);
+            }
+            wifi.acquire();
+            multicast.acquire();
+        } catch (RuntimeException e) {
+            android.util.Log.w("OhanaTurbo", "wifi", e);
+        }
+    }
+
+    private void releaseWifi() {
+        if (wifi != null && wifi.isHeld()) wifi.release();
+        if (multicast != null && multicast.isHeld()) multicast.release();
+    }
+
     private static String languageCode() {
         switch (java.util.Locale.getDefault().getLanguage()) {
             case "de": return "1";
@@ -93,12 +129,14 @@ public class TandemActivity extends NativeActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        holdWifi();
         publishControllerPresence();
     }
 
     @Override
     protected void onPause() {
         vibration.stop();
+        releaseWifi();
         super.onPause();
     }
 

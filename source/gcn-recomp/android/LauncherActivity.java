@@ -64,6 +64,7 @@ public final class LauncherActivity extends Activity {
     private Step isoStep;
     private TextView message;
     private TextView play;
+    private TextView multiplayer;
     private Setting sharpness;
     private Setting fill;
     private Setting unlock;
@@ -240,7 +241,18 @@ public final class LauncherActivity extends Activity {
         if (!settings) panel.addView(play, row(14));
 
         if (settings) buildSettings(panel, wide);
-        else panel.addView(tool(text("Settings", "Réglages"), view -> open(true)), row(12));
+        else {
+            multiplayer = tool(text("Multiplayer (Wi-Fi)", "Jouer à plusieurs (Wi-Fi)"), view -> startMultiplayer());
+            multiplayer.setTextColor(GOLD);
+            multiplayer.setTypeface(Typeface.DEFAULT_BOLD);
+            TextView options = tool(text("Settings", "Réglages"), view -> open(true));
+            LinearLayout line = new LinearLayout(this);
+            line.addView(multiplayer, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1.7f));
+            LinearLayout.LayoutParams right = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1);
+            right.setMarginStart(dp(10));
+            line.addView(options, right);
+            panel.addView(line, row(12));
+        }
         showWallpaper();
 
         LinearLayout page = new LinearLayout(this);
@@ -281,6 +293,24 @@ public final class LauncherActivity extends Activity {
         });
         root.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
         setContentView(root);
+    }
+
+    private void startMultiplayer() {
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(text("Multiplayer", "Jouer à plusieurs"))
+                .setMessage(text("1. Put every phone on the same Wi-Fi, or on the hotspot of one of them.\n\n"
+                                + "2. On each phone, tap Start here.\n\n"
+                                + "3. On the game's title screen, each player picks the LAN line of the menu.\n\n"
+                                + "4. Wait until the game counts everybody, then only one player presses A.\n\n"
+                                + "Cheats are off and everything is unlocked. Pick the same choice (50 or 60 Hz) on every phone.",
+                        "1. Mets tous les téléphones sur le même Wi-Fi, ou sur le partage de connexion de l'un d'eux.\n\n"
+                                + "2. Sur chaque téléphone, appuie ici sur Démarrer.\n\n"
+                                + "3. À l'écran titre du jeu, chaque joueur choisit la ligne LAN du menu.\n\n"
+                                + "4. Attends que le jeu ait compté tout le monde, puis un seul joueur appuie sur A.\n\n"
+                                + "Les triches sont coupées et tout est débloqué. Fais le même choix (50 ou 60 Hz) sur tous les téléphones."))
+                .setPositiveButton(text("Start", "Démarrer"), (dialog, which) ->
+                        startActivity(new Intent(this, TandemActivity.class).putExtra(TandemActivity.MULTIPLAYER, true)))
+                .setNegativeButton(text("Cancel", "Annuler"), null).show();
     }
 
     private View settingsTitle() {
@@ -726,6 +756,10 @@ public final class LauncherActivity extends Activity {
     private void enablePlay(boolean enabled) {
         play.setEnabled(enabled);
         play.setTextColor(enabled ? INK : Color.rgb(190, 182, 214));
+        if (multiplayer != null) {
+            multiplayer.setEnabled(enabled);
+            multiplayer.setTextColor(enabled ? GOLD : Color.rgb(190, 182, 214));
+        }
         GradientDrawable shape = enabled
                 ? new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                         new int[] {Color.rgb(255, 233, 110), Color.rgb(255, 158, 32)})

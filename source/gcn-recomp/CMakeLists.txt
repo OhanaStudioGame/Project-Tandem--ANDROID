@@ -640,7 +640,9 @@ function(gcn_add_game)
         "${TANDEM_EXTERNAL_ROOT}/android-deps/curl-arm64/lib/libcurl.a")
     else()
       list(APPEND ANDROID_DEFS GCN_ANDROID_OFFLINE)
-      set(GCN_ANDROID_NETWORK_PERMISSION "")
+      set(GCN_ANDROID_NETWORK_PERMISSION [[<uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />]])
       set(GCN_ANDROID_EOS_ACTIVITY "")
     endif()
     target_compile_options(${G_NAME} PRIVATE ${GCN_RUNTIME_WARNINGS})

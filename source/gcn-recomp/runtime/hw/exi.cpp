@@ -4,6 +4,7 @@
 #include <ctime>
 #include <memory>
 #include "memcard.h"
+#include "bba.h"
 
 static std::unique_ptr<MemCard> g_card_a;
 static bool g_card_enabled=true;
@@ -106,6 +107,7 @@ static int selected_device(int ch) {
 static uint8_t device_byte(int ch, int dev, uint8_t in, bool reading) {
     if (ch == 0 && dev == 1) return ipl_transfer_byte(in);
     if (ch == 0 && dev == 0 && g_card_a) return g_card_a->transfer(in, reading);
+    if (ch == 0 && dev == 2 && bba_enabled()) return bba_transfer(in, reading);
     return 0xFF;
 }
 
@@ -117,6 +119,11 @@ static void exi_update_irq() {
         if ((c.csr & 0x800) && (c.csr & 0x400)) irq = true;
     }
     pi_set_interrupt(INT_EXI, irq);
+}
+
+void exi_raise_adapter_interrupt() {
+    g_exi[2].csr |= 0x2;
+    exi_update_irq();
 }
 
 static void exi_transfer(int ch) {
@@ -157,6 +164,7 @@ void exi_init() {
                            : g_save_dir ? std::string(g_save_dir) + "/memcard_a.raw"
                                         : std::string("saves/memcard_a.raw");
     if (g_card_enabled) g_card_a = std::make_unique<MemCard>(path, 4);
+    bba_init();
 }
 
 uint32_t exi_read32(uint32_t off) {
@@ -192,6 +200,10 @@ void exi_write32(uint32_t off, uint32_t v) {
         int new_dev = selected_device(ch);
         if (old_dev != new_dev && ch == 0 && old_dev == 1) ipl_deselect();
         if (new_dev == 1 && ch == 0 && old_dev != 1) ipl_deselect();
+        if (ch == 0 && old_dev != new_dev && bba_enabled()) {
+            if (old_dev == 2) bba_deselect();
+            if (new_dev == 2) bba_select();
+        }
         if (ch == 0 && g_card_a && old_dev != new_dev) {
             if (old_dev == 0 && g_card_a->deselect()) {
                 // Card signals completion of erase/program via its EXI interrupt.
