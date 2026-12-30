@@ -53,6 +53,7 @@ public final class LauncherActivity extends Activity {
     private static final int PICK_BACKGROUND = 4;
     private static final int PICK_PACK_ZIP = 5;
     private static final int PICK_PACK_FOLDER = 6;
+    private static final int ASK_NETWORK = 7;
     private static final int BACKGROUND_SIDE = 3200;
     private static final String DISC = "GM4P01";
 
@@ -295,6 +296,27 @@ public final class LauncherActivity extends Activity {
         setContentView(root);
     }
 
+    private void openMultiplayer() {
+        startActivity(new Intent(this, TandemActivity.class).putExtra(TandemActivity.MULTIPLAYER, true));
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        if (request != ASK_NETWORK) return;
+        if (TandemActivity.localNetworkAllowed(this)) {
+            openMultiplayer();
+            return;
+        }
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(text("Local network blocked", "Réseau local bloqué"))
+                .setMessage(text("Android stops this game from reaching the other phones. In the next screen, open Permissions, then allow Nearby devices.",
+                        "Android empêche le jeu de joindre les autres téléphones. Dans l'écran suivant, ouvre Autorisations, puis autorise Appareils à proximité."))
+                .setPositiveButton(text("Open", "Ouvrir"), (dialog, which) -> startActivity(new Intent(
+                        android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", getPackageName(), null))))
+                .setNegativeButton(text("Cancel", "Annuler"), null).show();
+    }
+
     private void startMultiplayer() {
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle(text("Multiplayer", "Jouer à plusieurs"))
@@ -308,8 +330,10 @@ public final class LauncherActivity extends Activity {
                                 + "3. À l'écran titre du jeu, chaque joueur choisit la ligne LAN du menu.\n\n"
                                 + "4. Attends que le jeu ait compté tout le monde, puis un seul joueur appuie sur A.\n\n"
                                 + "Les triches sont coupées et tout est débloqué. Fais le même choix (50 ou 60 Hz) sur tous les téléphones."))
-                .setPositiveButton(text("Start", "Démarrer"), (dialog, which) ->
-                        startActivity(new Intent(this, TandemActivity.class).putExtra(TandemActivity.MULTIPLAYER, true)))
+                .setPositiveButton(text("Start", "Démarrer"), (dialog, which) -> {
+                    if (TandemActivity.localNetworkAllowed(this)) openMultiplayer();
+                    else requestPermissions(new String[] {TandemActivity.LOCAL_NETWORK}, ASK_NETWORK);
+                })
                 .setNegativeButton(text("Cancel", "Annuler"), null).show();
     }
 

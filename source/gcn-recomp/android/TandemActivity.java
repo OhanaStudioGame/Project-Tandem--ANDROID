@@ -27,6 +27,12 @@ public class TandemActivity extends NativeActivity {
     private static final int EOS_CONFIG_REQUEST = 18002;
 
     static final String MULTIPLAYER = "multiplayer";
+    static final String LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK";
+
+    static boolean localNetworkAllowed(android.content.Context context) {
+        return Build.VERSION.SDK_INT < 37 ||
+                context.checkSelfPermission(LOCAL_NETWORK) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
 
     private InputManager inputManager;
     private boolean multiplayer;
@@ -67,6 +73,7 @@ public class TandemActivity extends NativeActivity {
             boolean cheats = !multiplayer;
             android.system.Os.setenv("OHANA_LAN", multiplayer ? "1" : "0", true);
             android.system.Os.setenv("OHANA_LAN_MAC", address(chosen), true);
+            android.system.Os.setenv("OHANA_LAN_ACCESS", Build.VERSION.SDK_INT + (localNetworkAllowed(this) ? " allowed" : " refused"), true);
             android.system.Os.setenv("OHANA_UNLOCK", multiplayer || chosen.getBoolean("unlock_all", false) ? "1" : "0", true);
             android.system.Os.setenv("OHANA_ITEM", String.valueOf(cheats ? chosen.getInt("cheat_item", -1) : -1), true);
             android.system.Os.setenv("OHANA_ENDLESS", cheats && chosen.getBoolean("cheat_endless", false) ? "1" : "0", true);
@@ -107,6 +114,8 @@ public class TandemActivity extends NativeActivity {
 
     private static String describe(String state) {
         boolean french = java.util.Locale.getDefault().getLanguage().equals("fr");
+        if (state.equals("blocked")) return french ? "Android bloque le réseau pour ce jeu : vérifie ses autorisations"
+                : "Android blocks the network for this game: check its permissions";
         String[] parts = state.split(" ", 2);
         if (parts.length < 2) return french ? "Pas de Wi-Fi ni de partage de connexion" : "No Wi-Fi or hotspot";
         int others = Integer.parseInt(parts[0]);

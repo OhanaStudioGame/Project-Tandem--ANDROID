@@ -82,6 +82,7 @@ uint16_t port = kPort;
 std::vector<Place> fixed_peers;
 std::vector<Network> networks;
 int last_error = 0;
+std::atomic<bool> blocked{false};
 std::mutex mutex;
 std::vector<Peer> peers;
 std::deque<std::vector<uint8_t>> frames;
@@ -198,12 +199,16 @@ void announce(bool sweep) {
         std::lock_guard<std::mutex> lock(mutex);
         for (const Peer& peer : peers) targets.push_back(peer.place);
     }
+    unsigned refused = 0;
     for (const Place& target : targets) {
         if (send_packet(kHello, 0, nullptr, 0, target)) continue;
+        if (errno == EPERM || errno == EACCES) ++refused;
         if (errno == last_error) continue;
         last_error = errno;
         fprintf(stderr, "[lan] cannot send to %s: %s\n", describe(target).c_str(), strerror(last_error));
     }
+    const bool now_blocked = refused == targets.size();
+    if (blocked.exchange(now_blocked) != now_blocked) fprintf(stderr, "[lan] network %s by Android\n", now_blocked ? "blocked" : "no longer blocked");
     if (!sweep) return;
     for (const Network& network : networks) {
         const uint32_t mask = network.mask | 0xFFFFFF00u, base = network.own & mask;
@@ -434,6 +439,8 @@ bool lan_link_start(const MacAddress& mac) {
         link_socket = -1;
         return false;
     }
+    const char* access = getenv("OHANA_LAN_ACCESS");
+    fprintf(stderr, "[lan] Android local network access: %s\n", access ? access : "unknown");
     fprintf(stderr, "[lan] ready on port %u, address %02x:%02x:%02x:%02x:%02x:%02x\n", unsigned(port), mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
     std::thread(worker).detach();
     return true;
@@ -478,6 +485,7 @@ unsigned lan_link_peers() { return peer_count; }
 
 std::string lan_link_state() {
     if (link_socket < 0) return "-1";
+    if (blocked) return "blocked";
     std::lock_guard<std::mutex> lock(mutex);
     std::string state = std::to_string(peers.size());
     for (const Network& network : networks) {
