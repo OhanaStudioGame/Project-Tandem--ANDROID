@@ -19,7 +19,7 @@ struct Control {
 };
 
 constexpr int kStick = 8, kKnob = 9, kCount = 9;
-constexpr int kCell = 192, kColumns = 5, kRows = 4;
+constexpr int kCell = 288, kColumns = 5, kRows = 4;
 constexpr float kReach = 1.42f, kKnobSize = 0.46f;
 
 inline Control controls[kCount] = {

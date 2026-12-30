@@ -30,6 +30,7 @@ bool render_shader_cache_step(double budget_ms, int* done, int* total);
 void render_set_internal_scale(int scale);
 
 void render_set_window_size(int w, int h);
+void render_set_anisotropy(int level);
 // The flat scanout's physical aspect, and the horizontal compression for 2D overlays.
 // Games supply a wider world camera separately; this preserves HUD proportions.
 void render_set_flat_aspect(float aspect, float overlay_scale);

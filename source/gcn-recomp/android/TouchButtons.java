@@ -22,7 +22,7 @@ final class TouchButtons {
     static final int COUNT = 9;
     static final int KNOB = 9;
     static final int STYLES = 3;
-    static final int CELL = 192;
+    static final int CELL = 288;
     static final int COLUMNS = 5;
     static final int ROWS = 4;
     static final float REACH = 1.42f;

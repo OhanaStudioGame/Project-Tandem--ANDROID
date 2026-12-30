@@ -60,6 +60,7 @@ public final class LauncherActivity extends Activity {
     private TextView log;
     private TextView restore;
     private TextView fill;
+    private TextView sharpness;
     private ImageView scene;
     private Bitmap wallpaper;
     private int wallpaperRequest;
@@ -180,6 +181,12 @@ public final class LauncherActivity extends Activity {
         panel.addView(fill, row(10));
         showFill();
 
+        sharpness = tool("", view -> {
+            preferences().edit().putInt("picture_scale", (preferences().getInt("picture_scale", 1) + 1) % 3).commit();
+            showSharpness();
+        });
+        panel.addView(sharpness, row(8));
+        showSharpness();
         panel.addView(tool(text("Touch buttons", "Boutons tactiles"),
                 view -> startActivity(new Intent(this, ControlsActivity.class))), row(8));
 
@@ -248,6 +255,11 @@ public final class LauncherActivity extends Activity {
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
         params.setMarginStart(dp(start));
         return params;
+    }
+
+    private void showSharpness() {
+        String[] names = {text("normal", "normale"), text("sharp (x2)", "nette (x2)"), text("very sharp (x3)", "très nette (x3)")};
+        sharpness.setText(text("Picture: ", "Image : ") + names[preferences().getInt("picture_scale", 1)]);
     }
 
     private void showFill() {

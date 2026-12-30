@@ -1273,6 +1273,22 @@ static void upload_texture(const TexData& t) {
     }
 }
 
+static int g_anisotropy = 1;
+void render_set_anisotropy(int level) { g_anisotropy = level; }
+static float anisotropy_limit() {
+    static const float limit = [] {
+        GLint count = 0;
+        glGetIntegerv(GL_NUM_EXTENSIONS, &count);
+        for (GLint i = 0; i < count; i++)
+            if (!strcmp((const char*)glGetStringi(GL_EXTENSIONS, i), "GL_EXT_texture_filter_anisotropic")) {
+                GLfloat most = 1.0f;
+                glGetFloatv(0x84FF, &most);
+                return most;
+            }
+        return 1.0f;
+    }();
+    return std::min(limit, float(g_anisotropy));
+}
 static GLuint get_sampler(uint32_t mode0, uint32_t mode1, uint32_t levels) {
     uint32_t key = (mode0 & 0x3FFFFF) ^ (mode1 << 22) ^ (levels << 30);
     auto it = g_samplers.find(key);
@@ -1296,6 +1312,8 @@ static GLuint get_sampler(uint32_t mode0, uint32_t mode1, uint32_t levels) {
     set_lod_bias(s, bias / 32.0f);
     glSamplerParameterf(s, GL_TEXTURE_MIN_LOD, (mode1 & 0xFF) / 16.0f);
     glSamplerParameterf(s, GL_TEXTURE_MAX_LOD, ((mode1 >> 8) & 0xFF) / 16.0f);
+    if (mip && levels > 1 && min_lin && mag_lin && g_anisotropy > 1 && anisotropy_limit() > 1.0f)
+        glSamplerParameterf(s, 0x84FE, anisotropy_limit());
     g_samplers[key] = s;
     return s;
 }
@@ -2562,11 +2580,11 @@ static void blit_to_output(const EfbCopyCmd& c, GLuint src_tex) {
     blit_rect_to_output(src_tex, EFB_W, EFB_H, c.src_x, c.src_y, c.src_w, c.src_h);
 }
 struct BlurStep { GLuint tex, fbo; };
-static BlurStep g_blur[5];
+static BlurStep g_blur[6];
 static GLuint g_blur_source;
 
 static void blur_size(int step, int& w, int& h) {
-    static const int widths[5] = {320, 160, 80, 40, 80};
+    static const int widths[6] = {640, 320, 160, 80, 40, 80};
     w = widths[step];
     h = w * 3 / 4;
 }
@@ -2574,7 +2592,7 @@ static void blur_size(int step, int& w, int& h) {
 static void draw_blurred_sides(GLuint src_tex, uint32_t tex_h, uint32_t rx, uint32_t ry, uint32_t rw, uint32_t rh, float aspect) {
     if (!g_blur_source) {
         glGenFramebuffers(1, &g_blur_source);
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < 6; i++) {
             int w, h;
             blur_size(i, w, h);
             glGenTextures(1, &g_blur[i].tex);
@@ -2593,7 +2611,7 @@ static void draw_blurred_sides(GLuint src_tex, uint32_t tex_h, uint32_t rx, uint
     glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, src_tex, 0);
     int from_x0 = int(rx * g_scale), from_y0 = int((tex_h - ry - rh) * g_scale);
     int from_x1 = int((rx + rw) * g_scale), from_y1 = int((tex_h - ry) * g_scale);
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < 6; i++) {
         int w, h;
         blur_size(i, w, h);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, g_blur[i].fbo);
@@ -2606,7 +2624,7 @@ static void draw_blurred_sides(GLuint src_tex, uint32_t tex_h, uint32_t rx, uint
     glBindFramebuffer(GL_FRAMEBUFFER, g_output_fbo);
     glUseProgram(g_blit_prog);
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, g_blur[4].tex);
+    glBindTexture(GL_TEXTURE_2D, g_blur[5].tex);
     glBindSampler(0, 0);
     glUniform1i(g_blit_u_src, 0);
     const float half = 0.5f * g_flat_aspect / aspect;

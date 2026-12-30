@@ -474,6 +474,14 @@ static bool iso_fd_has_gamecube_header(int fd) {
     return memcmp(header, GCN_DISC_ID, sizeof(header)) == 0;
 }
 
+int picture_scale() {
+    static const int scale = [] {
+        const char* value = getenv("OHANA_SCALE");
+        return value ? std::clamp(atoi(value), 1, 3) : 1;
+    }();
+    return scale;
+}
+
 void update_surface_size() {
     EGLint w = 0, h = 0;
     if (!egl_api.QuerySurface(display, surface, EGL_WIDTH, &w) ||
@@ -483,8 +491,9 @@ void update_surface_size() {
     surface_height = h;
     gx::render_set_window_size(w, h);
     display_set_output_aspect(static_cast<float>(w) / static_cast<float>(h));
+    fprintf(stderr, "[picture] scale=%d output=%dx%d\n", picture_scale(), w, h);
     if (using_zink)
-        __android_log_print(ANDROID_LOG_INFO, "TANDEM-DRIVER", "EGL output buffer: %dx%d (requested 1386x640)", w, h);
+        __android_log_print(ANDROID_LOG_INFO, "TANDEM-DRIVER", "EGL output buffer: %dx%d ", w, h);
 }
 
 int reset_zink_buffer_transform(ANativeWindow* window) {
@@ -512,7 +521,9 @@ bool start(ANativeWindow* window) {
     }
     EGLint visual=0; egl_api.GetConfigAttrib(display,config,EGL_NATIVE_VISUAL_ID,&visual);
     // TANDEM_K050_LOW_RES
-    ANativeWindow_setBuffersGeometry(window,1386,640,visual);
+    static constexpr int buffer_sizes[][2] = {{1386, 640}, {2340, 1080}, {3120, 1440}};
+    const auto& buffer_size = buffer_sizes[picture_scale() - 1];
+    ANativeWindow_setBuffersGeometry(window,buffer_size[0],buffer_size[1],visual);
     performance::request_sixty_hertz(window);
     if (surface != EGL_NO_SURFACE && egl_window != window) {
         // The old native window really went away.  The EGL context remains
@@ -548,7 +559,9 @@ bool start(ANativeWindow* window) {
     }
     update_surface_size();
     if (!renderer_initialized) {
-        gx::render_init(1);
+        static constexpr int anisotropy[] = {1, 4, 8};
+        gx::render_set_anisotropy(anisotropy[picture_scale() - 1]);
+        gx::render_init(picture_scale());
         renderer_initialized=true;
     }
     zink_transform_updates = using_zink ? 2 : 0;
