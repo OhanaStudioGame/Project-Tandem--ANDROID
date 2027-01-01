@@ -214,7 +214,7 @@ public final class LauncherActivity extends Activity {
         ImageView logo = new ImageView(this);
         logo.setImageResource(drawable("launcher_logo"));
         logo.setAdjustViewBounds(true);
-        logo.setContentDescription("Ohana Turbo");
+        logo.setContentDescription("Ohana Kart");
 
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
@@ -930,7 +930,7 @@ public final class LauncherActivity extends Activity {
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("text/plain");
-        intent.putExtra(Intent.EXTRA_TITLE, "journal-ohana-turbo.txt");
+        intent.putExtra(Intent.EXTRA_TITLE, "journal-ohana-kart.txt");
         startActivityForResult(intent, SAVE_LOG);
     }
 

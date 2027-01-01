@@ -28,6 +28,6 @@ jobs:
         shell: bash
       - uses: actions/upload-artifact@v7
         with:
-          name: ohana-turbo-${{ github.run_number }}
-          path: source/build-android/ohana-turbo.apk
+          name: ohana-kart-${{ github.run_number }}
+          path: source/build-android/ohana-kart.apk
           if-no-files-found: error

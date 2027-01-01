@@ -31,6 +31,6 @@ done < "$root/tools/engine-symbols.txt"
 "$ndk"/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip --strip-unneeded "$stage/lib/arm64-v8a/libmkdd.so"
 (cd "$stage" && zip -q -0 base.apk lib/arm64-v8a/libmkdd.so && zip -q base.apk classes.dex)
 "$tools/zipalign" -f -P 16 4 "$stage/base.apk" "$stage/aligned.apk"
-"$tools/apksigner" sign --ks "$root/tools/debug.keystore" --ks-pass pass:android --out "$build/ohana-turbo.apk" "$stage/aligned.apk"
-"$tools/apksigner" verify --print-certs "$build/ohana-turbo.apk"
-"$tools/aapt2" dump badging "$build/ohana-turbo.apk" | head -20
+"$tools/apksigner" sign --ks "$root/tools/debug.keystore" --ks-pass pass:android --out "$build/ohana-kart.apk" "$stage/aligned.apk"
+"$tools/apksigner" verify --print-certs "$build/ohana-kart.apk"
+"$tools/aapt2" dump badging "$build/ohana-kart.apk" | head -20
