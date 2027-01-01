@@ -968,7 +968,8 @@ static void hud_draw() {
     glUseProgram(hud_program);
     glBindVertexArray(hud_vao);
     glBindBuffer(GL_ARRAY_BUFFER,hud_vbo);
-    hud_draw_fps(w, h);
+    static const bool show_rate = [] { const char* value = getenv("OHANA_COUNTER"); return !value || *value != '0'; }();
+    if (show_rate) hud_draw_fps(w, h);
 
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER,previous_fbo);
     glBindBuffer(GL_ARRAY_BUFFER,array_buffer);

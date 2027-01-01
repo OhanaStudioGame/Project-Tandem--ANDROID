@@ -397,6 +397,15 @@ public final class LauncherActivity extends Activity {
             showSettings();
         });
         course = new Setting(text("First Grand Prix track", "Premier circuit du Grand Prix"), view -> chooseCourse());
+        boolean[] shown = {preferences().getBoolean("frame_counter", true)};
+        Setting[] counter = new Setting[1];
+        Runnable describe = () -> counter[0].value.setText(shown[0] ? text("Shown", "Affiché") : text("Hidden", "Caché"));
+        counter[0] = new Setting(text("FPS counter", "Compteur FPS"), view -> {
+            shown[0] = !shown[0];
+            preferences().edit().putBoolean("frame_counter", shown[0]).commit();
+            describe.run();
+        });
+        describe.run();
         textures = new Setting(text("HD textures", "Textures HD"), view -> choosePack());
         Setting buttons = new Setting(text("Touch buttons", "Boutons tactiles"),
                 view -> startActivity(new Intent(this, ControlsActivity.class)));
@@ -406,7 +415,7 @@ public final class LauncherActivity extends Activity {
         restore.value.setText(text("Bring it back", "Le remettre"));
         log = new Setting(text("Log", "Journal"), view -> saveLog());
         log.value.setText(text("Save the last game's log", "Enregistrer celui de la dernière partie"));
-        addTiles(panel, wide, new Setting[][] {{sharpness, fill}, {textures, buttons}, {vibration, log}, {background, restore}});
+        addTiles(panel, wide, new Setting[][] {{sharpness, fill}, {counter[0], textures}, {buttons, vibration}, {background, restore}, {log}});
         TextView cheats = label(20, Color.WHITE);
         cheats.setTypeface(Typeface.DEFAULT_BOLD);
         cheats.setShadowLayer(dp(4), 0, dp(1), Color.argb(200, 0, 0, 0));
