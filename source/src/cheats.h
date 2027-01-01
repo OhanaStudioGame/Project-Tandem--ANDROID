@@ -18,10 +18,11 @@ struct CheatOptions {
 };
 
 struct Race;
-void cheats_step(CheatOptions& options, const Race& race);
+void cheats_step(const CheatOptions& options, const Race& race);
 void cheats_course(int course);
 void cheats_frame(const Race& race);
-void cheats_next_item();
-unsigned cheats_notice(int& kind);
+// One bit per controller port: each player changes their own item.
+void cheats_next_item(unsigned ports);
+unsigned cheats_notice(int& kind, int& view, int& screens);
 
 }  // namespace mkdd

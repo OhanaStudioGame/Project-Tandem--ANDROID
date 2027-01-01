@@ -29,7 +29,7 @@ int active_device = -1;
 // controller plays this phone's only player.
 struct Port { int device = -1; bool used = false; };
 std::array<Port, 4> ports;
-bool item_pressed = false;
+unsigned item_pressed = 0;
 bool item_shoulder = false;
 
 int port_of(int device) {
@@ -161,10 +161,10 @@ Java_com_ethannicholas_mkdd_TandemActivity_nativePlayer(JNIEnv*, jclass, jint po
     return port >= 0 && port < jint(ports.size()) ? ports[port].device : -1;
 }
 
-bool android_gamepad_take_item() {
+unsigned android_gamepad_take_item() {
     std::lock_guard<std::mutex> lock(controllers_mutex);
-    const bool taken = item_pressed;
-    item_pressed = false;
+    const unsigned taken = item_pressed;
+    item_pressed = 0;
     return taken;
 }
 
@@ -195,10 +195,10 @@ bool android_gamepad_event(ANativeActivity* activity, const AInputEvent* event) 
         if ((code == AKEYCODE_BUTTON_L1 || code == AKEYCODE_BUTTON_5) &&
             AKeyEvent_getAction(event) == AKEY_EVENT_ACTION_DOWN) {
             std::lock_guard<std::mutex> lock(controllers_mutex);
-            if (item_shoulder && port_of(id) <= 0) {
+            if (item_shoulder) {
                 if (AKeyEvent_getRepeatCount(event) == 0) {
-                    item_pressed = true;
                     used(id);
+                    item_pressed |= 1u << std::max(port_of(id), 0);
                 }
                 return true;
             }

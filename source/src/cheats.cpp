@@ -17,9 +17,10 @@ constexpr uint32_t kRaceManager = 0x803D5628, kKartCtrl = 0x803D63C8, kItemManag
 constexpr uint32_t kButtonDelay = 0x803D5DA0;
 constexpr uint32_t kInfo = 0x38, kKartCount = 0x1C, kPads = 0x34, kKartInfoSize = 0x18;
 constexpr uint32_t kBodies = 0xA0, kDriver = 0x5B2;
+constexpr uint32_t kPadPort = 0x7C;
 constexpr uint32_t kStock = 0x24C, kEquipped = 0x2CC, kHearts = 0x33C, kRoulettes = 0x35C, kFree = 0x4F0;
 constexpr uint32_t kItemKind = 0x7C, kNoItem = 16, kKinds = 22;
-constexpr int kKarts = 8, kRefillDelay = 45, kRunningRace = 2;
+constexpr int kPorts = 4, kKarts = 8, kRefillDelay = 45, kRunningRace = 2;
 constexpr uint32_t kRaceItems = 0x2EFFFF;
 constexpr uint32_t kBattleItems = 0x2E817F;
 constexpr uint32_t kLightning = 1u << 10;
@@ -54,8 +55,15 @@ struct Speed {
 Slot slots[kKarts][2];
 Speed speeds[kKarts];
 std::atomic<unsigned> presses{0}, notices{0};
+int chosen_items[kPorts];
 
 bool in_ram(uint32_t a, uint32_t size) { return a >= 0x80000000u && a + size <= 0x80000000u + RAM_SIZE && !(a & 3); }
+
+int port_of(uint32_t pad) {
+    if (!in_ram(pad, kPadPort + 4)) return -1;
+    const int port = int16_t(mem_r16(pad + kPadPort));
+    return port >= 0 && port < kPorts ? port : -1;
+}
 
 uint32_t allowed(int mode) {
     switch (mode) {
@@ -108,11 +116,11 @@ void discard(uint32_t object) {
     *c = saved;
 }
 
-void next_item(CheatOptions& options, uint32_t manager, int kart, int thrower, uint32_t kinds) {
+void next_item(const CheatOptions& options, int& item, int view, int screens, uint32_t manager, int kart, int thrower, uint32_t kinds) {
     Slot& slot = slots[kart][thrower];
     const uint32_t held = mem_r32(manager + kEquipped + kart * 8 + thrower * 4);
     const bool holding = in_ram(held, 0x120);
-    const int now = options.item >= 0 ? options.item : int(holding ? mem_r32(held + kItemKind) : slot.last);
+    const int now = item >= 0 ? item : int(holding ? mem_r32(held + kItemKind) : slot.last);
     const size_t count = std::size(kOrder);
     size_t at = std::find(std::begin(kOrder), std::end(kOrder), now) - std::begin(kOrder);
     if (at == count) at = count - 1;
@@ -120,8 +128,8 @@ void next_item(CheatOptions& options, uint32_t manager, int kart, int thrower, u
         at = (at + 1) % count;
         if (kinds >> kOrder[at] & 1) break;
     }
-    options.item = kOrder[at];
-    notices.store(((notices.load() >> 8) + 1) << 8 | unsigned(options.item));
+    item = kOrder[at];
+    notices.store(((notices.load() >> 12) + 1) << 12 | unsigned(std::clamp(screens, 1, 4) - 1) << 8 | unsigned(view & 3) << 6 | unsigned(item));
     if (slot.discarded == held && held) return;
     if (holding && mem_r32(held + kItemState) == kInHand) {
         slot.discarded = held;
@@ -132,7 +140,7 @@ void next_item(CheatOptions& options, uint32_t manager, int kart, int thrower, u
     }
 }
 
-void items(const CheatOptions& options, uint32_t manager, int karts, int kart, int thrower, uint32_t kinds) {
+void items(const CheatOptions& options, int item, uint32_t manager, int karts, int kart, int thrower, uint32_t kinds) {
     for (int driver = 0; driver < 2; driver++) {
         Slot& slot = slots[kart][driver];
         const uint32_t stock = stock_of(manager, kart, driver);
@@ -147,7 +155,7 @@ void items(const CheatOptions& options, uint32_t manager, int karts, int kart, i
             if (held) slot.swap = false;
         }
         if (held || mem_r32(stock) != kNoItem) continue;
-        uint32_t kind = options.item >= 0 ? uint32_t(options.item) : kNoItem;
+        uint32_t kind = item >= 0 ? uint32_t(item) : kNoItem;
         if (rolling & 1) {
             if (kind == kNoItem || mem_r16(roulette + 4) < mem_r32(kButtonDelay)) continue;
             if (!available(manager, karts, kart, kind, kinds)) continue;
@@ -223,8 +231,11 @@ void player(const CheatOptions& options, uint32_t body, Speed& state, bool racin
 }
 }  // namespace
 
-void cheats_step(CheatOptions& options, const Race& race) {
-    bool pressed = presses.exchange(0) != 0;
+void cheats_step(const CheatOptions& options, const Race& race) {
+    const unsigned pressed = presses.exchange(0);
+    static bool prepared = false;
+    if (!prepared) std::fill(std::begin(chosen_items), std::end(chosen_items), options.item);
+    prepared = true;
     const uint32_t kinds = allowed(race.mode);
     const uint32_t manager = mem_r32(kRaceManager), ctrl = mem_r32(kKartCtrl), objects = mem_r32(kItemManager);
     const bool usable = race.exists && !race.demo && race.players > 0 && in_ram(manager, 0x100) && in_ram(ctrl, 0x200);
@@ -237,14 +248,17 @@ void cheats_step(CheatOptions& options, const Race& race) {
     if (!in_ram(info, 0x2A0)) return;
     const int karts = std::clamp<int>(int16_t(mem_r16(info + kKartCount)), 0, kKarts);
     const bool racing = race.phase == kRunning && race.run_state == kRunningRace && !race.paused;
+    int humans = 0;
     for (int kart = 0; kart < karts; kart++) {
+        const uint32_t pads = info + kPads + kart * kKartInfoSize;
+        const int view = mem_r32(pads) ? humans++ : 0;
         const uint32_t body = mem_r32(ctrl + kBodies + kart * 4);
         if (!in_ram(body, 0x5C8)) continue;
         if (speeds[kart].body != body) {
             speeds[kart] = {};
             speeds[kart].body = body;
         }
-        if (!mem_r32(info + kPads + kart * kKartInfoSize)) {
+        if (!mem_r32(pads)) {
             if (options.rivals != 1.0f) speed(options.rivals, body, speeds[kart]);
             continue;
         }
@@ -252,19 +266,24 @@ void cheats_step(CheatOptions& options, const Race& race) {
             player(options, body, speeds[kart], racing, race.paused);
         if (racing && kinds && in_ram(objects, 0x828) && (options.item >= 0 || options.endless)) {
             const int thrower = mem_r8(body + kDriver) == 0 ? 1 : 0;
-            if (pressed) next_item(options, objects, kart, thrower, kinds);
-            pressed = false;
-            items(options, objects, karts, kart, thrower, kinds);
+            const int first = port_of(mem_r32(pads)), second = port_of(mem_r32(pads + 8));
+            const int owner = first >= 0 ? first : std::min(view, kPorts - 1);
+            int& item = chosen_items[owner];
+            if (pressed >> owner & 1 || (second >= 0 && pressed >> second & 1))
+                next_item(options, item, view, race.screens, objects, kart, thrower, kinds);
+            items(options, item, objects, karts, kart, thrower, kinds);
         }
     }
 }
 
-void cheats_next_item() { presses.fetch_add(1); }
+void cheats_next_item(unsigned ports) { presses.fetch_or(ports); }
 
-unsigned cheats_notice(int& kind) {
+unsigned cheats_notice(int& kind, int& view, int& screens) {
     const unsigned value = notices.load();
-    kind = int(value & 0xFF);
-    return value >> 8;
+    kind = int(value & 0x3F);
+    view = int(value >> 6 & 3);
+    screens = int(value >> 8 & 3) + 1;
+    return value >> 12;
 }
 
 void cheats_course(int course) {

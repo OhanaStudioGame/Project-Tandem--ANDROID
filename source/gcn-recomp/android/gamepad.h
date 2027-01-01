@@ -10,5 +10,6 @@ bool android_gamepad_event(ANativeActivity* activity, const AInputEvent* event);
 // takes everything that has no port of its own.
 void android_gamepad_merge(int port, PadState& pad);
 void android_gamepad_clear();
-bool android_gamepad_take_item();
+// The players who pressed the button that changes their item, one bit per port.
+unsigned android_gamepad_take_item();
 void android_gamepad_item_shoulder(bool enabled);

@@ -421,6 +421,11 @@ public final class LauncherActivity extends Activity {
         cheats.setShadowLayer(dp(4), 0, dp(1), Color.argb(200, 0, 0, 0));
         cheats.setText(text("Cheats", "Triches"));
         panel.addView(cheats, row(22));
+        TextView everyone = label(14, Color.WHITE);
+        everyone.setShadowLayer(dp(4), 0, dp(1), Color.argb(200, 0, 0, 0));
+        everyone.setText(text("For every player on this phone. In a race, each player changes their own item with L1.",
+                "Pour tous les joueurs sur ce téléphone. En course, chacun change son objet avec L1."));
+        panel.addView(everyone, row(2));
         addTiles(panel, wide, new Setting[][] {{course, unlock}, {item, endless}, {invincible, turbo}, {speed, rivals}});
         showSettings();
     }

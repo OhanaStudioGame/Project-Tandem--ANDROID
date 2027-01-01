@@ -1003,17 +1003,19 @@ void update_item_button() {
     touch_controls::item_shown = (performance::scene.load(std::memory_order_relaxed) & 2) != 0;
     if (!touch_controls::item_shown) touch_controls::item_down = false;
     android_gamepad_item_shoulder(touch_controls::item_shown);
-    const bool clicked = android_gamepad_take_item();
-    const bool pressed = clicked || taps != touch_controls::item_taps;
+    unsigned pressed = android_gamepad_take_item();
+    if (taps != touch_controls::item_taps) pressed |= 1;
     taps = touch_controls::item_taps;
-    if (pressed && touch_controls::item_shown) mkdd::cheats_next_item();
-    int kind = -1;
-    const unsigned latest = mkdd::cheats_notice(kind);
+    if (pressed && touch_controls::item_shown) mkdd::cheats_next_item(pressed);
+    int kind = -1, view = 0, screens = 1;
+    const unsigned latest = mkdd::cheats_notice(kind, view, screens);
     const auto now = FrameClock::now();
     if (latest != notice) {
         notice = latest;
         shown = now;
         touch_controls::item_name = kind;
+        touch_controls::item_view = view;
+        touch_controls::item_screens = screens;
     }
     if (touch_controls::item_name >= 0 && (!touch_controls::item_shown || now - shown > std::chrono::milliseconds(1800)))
         touch_controls::item_name = -1;
