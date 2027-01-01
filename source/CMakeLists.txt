@@ -56,7 +56,7 @@ gcn_add_game(
   # scale, what the eyes leave out, and the kart's motion (docs/dev/vr.md); and where its
   # sticks respond, for controls.txt (docs/dev/controls.md).
   SOURCES ${CMAKE_SOURCE_DIR}/src/race.cpp ${CMAKE_SOURCE_DIR}/src/vr_mkdd.cpp ${CMAKE_SOURCE_DIR}/src/motion.cpp
-          ${CMAKE_SOURCE_DIR}/src/controls.cpp ${CMAKE_SOURCE_DIR}/src/widescreen.cpp ${CMAKE_SOURCE_DIR}/src/unlock.cpp ${CMAKE_SOURCE_DIR}/src/cheats.cpp ${CMAKE_SOURCE_DIR}/src/lan_inputs.cpp
+          ${CMAKE_SOURCE_DIR}/src/controls.cpp ${CMAKE_SOURCE_DIR}/src/widescreen.cpp ${CMAKE_SOURCE_DIR}/src/unlock.cpp ${CMAKE_SOURCE_DIR}/src/cheats.cpp ${CMAKE_SOURCE_DIR}/src/side_by_side.cpp ${CMAKE_SOURCE_DIR}/src/lan_inputs.cpp
           ${CMAKE_SOURCE_DIR}/src/offline.cpp
   # The headset app and its harness, on an Android build.
   ANDROID_PACKAGE com.ethannicholas.mkdd)

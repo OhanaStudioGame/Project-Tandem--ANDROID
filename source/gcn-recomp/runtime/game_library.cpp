@@ -20,11 +20,37 @@ const uint32_t g_recomp_rel_count = 0;
     X(getPerspAspectDiv2__6SystemFv) \
     X(getPerspAspectDiv4__6SystemFv)
 
+// Only in game files made since two players can play side by side.
+#define SPLIT_ORIGINALS(X) \
+    X(__ct__10J2DManagerFP7JKRHeap) \
+    X(reset__10J2DManagerFv) \
+    X(calc__10J2DManagerFv) \
+    X(calcParticle__10J2DManagerFv) \
+    X(fn_8012434C) \
+    X(fn_80176B0C) \
+    X(fn_80176C0C) \
+    X(SetFovyData__7KartCamFv) \
+    X(InitCamSetting__8KartBodyFv) \
+    X(setWinnerPosition__13GeoRabbitMarkFv) \
+    X(fn_801A5738) \
+    X(fn_801A5B3C) \
+    X(fn_80250778) \
+    X(__ct__11WipeManagerFP7JKRHeap) \
+    X(reset__11WipeManagerFv) \
+    X(calc__11WipeManagerFv) \
+    X(draw__11WipeManagerFv) \
+    X(setWipe__11WipeManagerFiisssQ28JUtility6TColor) \
+    X(SetVictoryScreenPort__7KartCamFUc)
+
 #define ORIGINAL(name) \
     static RecompFn original_##name; \
     extern "C" __attribute__((visibility("hidden"))) void orig_##name(CPU* c) { original_##name(c); }
 GAME_ORIGINALS(ORIGINAL)
+SPLIT_ORIGINALS(ORIGINAL)
 #undef ORIGINAL
+
+static bool split_available = false;
+bool game_library_has_split() { return split_available; }
 
 bool game_library_load(const char* path, std::string& error) {
     void* library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
@@ -45,6 +71,12 @@ bool game_library_load(const char* path, std::string& error) {
     const auto* end = static_cast<const uint32_t*>(symbol("g_recomp_code_end"));
 #define ORIGINAL(name) original_##name = reinterpret_cast<RecompFn>(symbol("orig_" #name));
     GAME_ORIGINALS(ORIGINAL)
+#undef ORIGINAL
+    split_available = true;
+#define ORIGINAL(name) \
+    original_##name = reinterpret_cast<RecompFn>(dlsym(library, "orig_" #name)); \
+    if (!original_##name) split_available = false;
+    SPLIT_ORIGINALS(ORIGINAL)
 #undef ORIGINAL
     if (!error.empty()) return false;
     if (strcmp(abi, GCN_DISC_ID "-" GCN_GAME_ABI) != 0) {

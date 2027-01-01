@@ -5,6 +5,7 @@
 #include "race.h"
 #include "unlock.h"
 #include "cheats.h"
+#include "side_by_side.h"
 #include "lan_inputs.h"
 #include "display_config.h"
 #include "gx/render_gl.h"
@@ -28,6 +29,7 @@ uint64_t state(const mkdd::Race& race) {
 uint64_t frame_state() {
     mkdd::lan_inputs_install();
     mkdd::unlock_frame();
+    mkdd::side_by_side_frame();
     const mkdd::Race race = mkdd::race_read();
     mkdd::cheats_frame(race);
     return state(race);
@@ -89,6 +91,8 @@ extern "C" void hle_getPerspAspect__6SystemFv(CPU* c) {
 }
 extern "C" void hle_getPerspAspectDiv2__6SystemFv(CPU* c) {
     orig_getPerspAspectDiv2__6SystemFv(c);
+    c->f[1].d = mkdd::side_by_side_aspect(float(c->f[1].d));
+    c->ps1[1] = c->f[1].d;
     widen(c);
 }
 extern "C" void hle_getPerspAspectDiv4__6SystemFv(CPU* c) {

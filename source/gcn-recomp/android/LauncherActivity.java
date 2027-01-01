@@ -69,7 +69,7 @@ public final class LauncherActivity extends Activity {
     private Setting sharpness;
     private Setting fill;
     private Setting unlock;
-    private Setting vibration;
+    private Setting vibration, split;
     private Setting item;
     private Setting endless;
     private Setting speed;
@@ -367,6 +367,19 @@ public final class LauncherActivity extends Activity {
             preferences().edit().putBoolean("unlock_all", !preferences().getBoolean("unlock_all", false)).commit();
             showSettings();
         });
+        split = new Setting(text("Screen for 2 players", "Écran partagé à 2"), view -> {
+            boolean beside = preferences().getInt("split", 0) == 1;
+            if (!beside && !gameHasSplit()) {
+                new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                        .setTitle(text("Side by side", "Côte à côte"))
+                        .setMessage(text("This needs the new game file (.jeu). Import it on the home page, step 1, then come back here.",
+                                "Il faut le nouveau fichier de jeu (.jeu). Importe-le sur la page d'accueil, étape 1, puis reviens ici."))
+                        .setPositiveButton("OK", null).show();
+                return;
+            }
+            preferences().edit().putInt("split", beside ? 0 : 1).commit();
+            showSettings();
+        });
         vibration = new Setting(text("Vibration", "Vibrations"), view -> {
             int level = (Vibration.level(preferences()) + 1) % Vibration.LEVELS;
             preferences().edit().putInt("vibration", level).commit();
@@ -415,7 +428,7 @@ public final class LauncherActivity extends Activity {
         restore.value.setText(text("Bring it back", "Le remettre"));
         log = new Setting(text("Log", "Journal"), view -> saveLog());
         log.value.setText(text("Save the last game's log", "Enregistrer celui de la dernière partie"));
-        addTiles(panel, wide, new Setting[][] {{sharpness, fill}, {counter[0], textures}, {buttons, vibration}, {background, restore}, {log}});
+        addTiles(panel, wide, new Setting[][] {{sharpness, fill}, {counter[0], textures}, {buttons, vibration}, {split, background}, {restore, log}});
         TextView cheats = label(20, Color.WHITE);
         cheats.setTypeface(Typeface.DEFAULT_BOLD);
         cheats.setShadowLayer(dp(4), 0, dp(1), Color.argb(200, 0, 0, 0));
@@ -516,6 +529,8 @@ public final class LauncherActivity extends Activity {
         sharpness.value.setText(scales[preferences().getInt("picture_scale", 1)]);
         String[] fills = {text("Blurred sides", "Côtés floutés"), text("Stretched", "Image étirée"), text("Black bars", "Bandes noires")};
         fill.value.setText(fills[preferences().getInt("menu_fill", 0)]);
+        split.value.setText(preferences().getInt("split", 0) == 1 && gameHasSplit() ? text("Side by side", "Côte à côte")
+                : text("One above the other", "L'un au-dessus de l'autre"));
         String[] levels = {text("Off", "Non"), text("Light", "Légères"), text("Medium", "Moyennes"), text("Strong", "Fortes")};
         vibration.value.setText(levels[Vibration.level(preferences())]);
         showPack();
@@ -852,6 +867,19 @@ public final class LauncherActivity extends Activity {
             input.seek(input.length() - tail.length);
             input.readFully(tail);
             return new String(tail, StandardCharsets.ISO_8859_1);
+        }
+    }
+
+    // Game files made since two players can play side by side say so just before their marker.
+    private boolean gameHasSplit() {
+        byte[] word = new byte[6];
+        try (RandomAccessFile input = new RandomAccessFile(game(), "r")) {
+            if (input.length() < 37) return false;
+            input.seek(input.length() - 37);
+            input.readFully(word);
+            return "SPLIT1".equals(new String(word, StandardCharsets.ISO_8859_1));
+        } catch (IOException e) {
+            return false;
         }
     }
 

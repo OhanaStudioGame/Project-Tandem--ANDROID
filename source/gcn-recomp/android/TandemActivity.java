@@ -80,6 +80,7 @@ public class TandemActivity extends NativeActivity {
             android.system.Os.setenv("OHANA_COUNTER", chosen.getBoolean("frame_counter", true) ? "1" : "0", true);
             multiplayer = getIntent().getBooleanExtra(MULTIPLAYER, false);
             boolean cheats = !multiplayer;
+            android.system.Os.setenv("OHANA_SPLIT", !multiplayer && chosen.getInt("split", 0) == 1 ? "1" : "0", true);
             android.system.Os.setenv("OHANA_LAN", multiplayer ? "1" : "0", true);
             android.system.Os.setenv("OHANA_LAN_MAC", address(chosen), true);
             android.system.Os.setenv("OHANA_LAN_NAME", Build.MODEL == null ? "" : Build.MODEL, true);

@@ -96,6 +96,7 @@ static void report_error(const std::string& root, const std::string& reason) {
 #include "gx/gl.h"
 #include "touch_controls.h"
 #include "../../src/cheats.h"
+#include "../../src/side_by_side.h"
 
 uint32_t boot_load(const char*);
 extern "C" void tandem_iso_selected(int fd, const char* display_name);
@@ -1016,6 +1017,7 @@ void update_item_button() {
         touch_controls::item_name = kind;
         touch_controls::item_view = view;
         touch_controls::item_screens = screens;
+        touch_controls::item_beside = mkdd::side_by_side();
     }
     if (touch_controls::item_name >= 0 && (!touch_controls::item_shown || now - shown > std::chrono::milliseconds(1800)))
         touch_controls::item_name = -1;

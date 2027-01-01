@@ -37,6 +37,7 @@ inline int stick_finger = -1;
 inline float knob_x = 0, knob_y = 0;
 inline bool item_shown = false, item_down = false;
 inline int item_taps = 0, item_name = -1, item_view = 0, item_screens = 1;
+inline bool item_beside = false;
 
 inline void load(const std::string& files) {
     atlas_path = files + "/touch-buttons.rgba";
@@ -226,8 +227,8 @@ public:
             }
             const GLsizei button_corners = GLsizei(corners.size() / 4);
             if (item_name >= 0 && item_name < kNameColumns * kNameRows) {
-                // In the part of the screen of the player whose item it is: one above the other for two, else quarters.
-                const bool quarters = item_screens > 2;
+                // In the part of the screen of the player whose item it is: one above the other or side by side for two, else quarters.
+                const bool quarters = item_screens > 2 || (item_screens == 2 && item_beside);
                 const int line = item_screens < 2 ? 0 : quarters ? item_view / 2 : item_view;
                 const float half = (item_screens > 1 ? 0.18f : 0.25f) * side, high = half * kNameHeight / kNameWidth;
                 const float x = (quarters ? 0.25f + 0.5f * float(item_view % 2) : 0.5f) * w;

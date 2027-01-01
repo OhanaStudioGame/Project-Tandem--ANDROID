@@ -12,8 +12,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 DISC = 'GM4P01'
 DOL_SHA1 = 'f3bf225dd81cd9eb094fa9f8415f95f6bbcb9d10'
 EXPORTS = ['tandem_game_abi', 'g_recomp_funcs', 'g_recomp_func_count', 'g_recomp_code_base', 'g_recomp_code_end',
-           'orig_OSSaveContext', 'orig_getPerspAspect__6SystemFv', 'orig_getPerspAspectDiv2__6SystemFv',
-           'orig_getPerspAspectDiv4__6SystemFv']
+           *('orig_' + name for name in (ROOT / 'recomp/hle.txt').read_text().split() if name not in ('OSLoadContext', 'OSReport', 'OSPanic'))]
 
 
 def run(*command):
@@ -115,7 +114,7 @@ def main():
         run(args.clang, '--target=aarch64-linux-android29', '-nostdlib', '-fuse-ld=lld', '-Wl,-z,max-page-size=16384',
             '-Wl,--no-undefined', '-Wl,--hash-style=gnu', *link, *files, *libraries, '-o', args.output)
         with open(args.output, 'ab') as out:
-            out.write(f'TANDEM:{DISC}-{abi}\n'.encode())
+            out.write(f'SPLIT1TANDEM:{DISC}-{abi}\n'.encode())
     print(args.output, args.output.stat().st_size)
 
 
