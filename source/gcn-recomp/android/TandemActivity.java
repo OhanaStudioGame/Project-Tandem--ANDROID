@@ -50,7 +50,15 @@ public class TandemActivity extends NativeActivity {
             messages.postDelayed(this, 1000);
         }
     };
-    private Vibration vibration;
+    private final Vibration[] vibrations = new Vibration[4];
+    private final int[] players = {-1, -1, -1, -1};
+    private final Runnable watchPlayers = new Runnable() {
+        @Override public void run() {
+            if (!focused) return;
+            if (playersMoved()) startVibration();
+            messages.postDelayed(this, 1000);
+        }
+    };
     private boolean focused;
     private final InputManager.InputDeviceListener controllers = new InputManager.InputDeviceListener() {
         @Override public void onInputDeviceAdded(int id) { publishControllerPresence(); }
@@ -94,10 +102,13 @@ public class TandemActivity extends NativeActivity {
         } catch (android.system.ErrnoException | java.io.IOException e) {
             android.util.Log.w("OhanaTurbo", "start", e);
         }
-        vibration = new Vibration(Vibration.level(getSharedPreferences("tandem", MODE_PRIVATE)), new Vibration.Motor() {
-            @Override public long time() { return nativeMotorTime(); }
-            @Override public void log(String line) { nativeVibrationLog(line); }
-        });
+        for (int i = 0; i < vibrations.length; ++i) {
+            final int port = i;
+            vibrations[i] = new Vibration(Vibration.level(getSharedPreferences("tandem", MODE_PRIVATE)), new Vibration.Motor() {
+                @Override public long time() { return nativeMotorTime(port); }
+                @Override public void log(String line) { nativeVibrationLog("player " + (port + 1) + ": " + line); }
+            });
+        }
         super.onCreate(state);
         inputManager = (InputManager) getSystemService(INPUT_SERVICE);
         inputManager.registerInputDeviceListener(controllers, new Handler(Looper.getMainLooper()));
@@ -172,7 +183,7 @@ public class TandemActivity extends NativeActivity {
 
     @Override
     protected void onPause() {
-        vibration.stop();
+        stopVibration();
         releaseWifi();
         super.onPause();
     }
@@ -182,14 +193,34 @@ public class TandemActivity extends NativeActivity {
         super.onWindowFocusChanged(hasFocus);
         focused = hasFocus;
         if (hasFocus) startVibration();
-        else vibration.stop();
+        else stopVibration();
+    }
+
+    private boolean playersMoved() {
+        boolean moved = false;
+        for (int port = 0; port < players.length; ++port) {
+            int device = nativePlayer(port);
+            moved |= device != players[port];
+            players[port] = device;
+        }
+        return moved;
+    }
+
+    private void stopVibration() {
+        messages.removeCallbacks(watchPlayers);
+        for (Vibration vibration : vibrations) vibration.stop();
     }
 
     private void startVibration() {
-        InputDevice controller = controller();
-        if (controller != null && controller.getVibrator().hasVibrator())
-            vibration.start(controller.getVibrator(), "controller");
-        else vibration.start(Vibration.phone(this), "phone");
+        stopVibration();
+        playersMoved();
+        for (int port = 0; port < vibrations.length; ++port) {
+            InputDevice controller = players[port] >= 0 ? InputDevice.getDevice(players[port]) : port == 0 ? controller() : null;
+            if (controller != null && controller.getVibrator().hasVibrator())
+                vibrations[port].start(controller.getVibrator(), "controller");
+            else if (port == 0) vibrations[port].start(Vibration.phone(this), "phone");
+        }
+        messages.postDelayed(watchPlayers, 1000);
     }
 
     @Override
@@ -205,10 +236,18 @@ public class TandemActivity extends NativeActivity {
 
     private void publishControllerPresence() {
         nativeGamepadPresence(controller() != null);
+        nativeGamepads(controllers());
         if (focused) startVibration();
     }
 
     private InputDevice controller() {
+        int[] ids = controllers();
+        return ids.length == 0 ? null : inputManager.getInputDevice(ids[0]);
+    }
+
+    private int[] controllers() {
+        int[] found = new int[16];
+        int count = 0;
         for (int id : inputManager.getInputDeviceIds()) {
             InputDevice device = inputManager.getInputDevice(id);
             if (device == null || device.isVirtual()) continue;
@@ -216,10 +255,10 @@ public class TandemActivity extends NativeActivity {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !device.isExternal()) continue;
             if (device.supportsSource(InputDevice.SOURCE_GAMEPAD) ||
                     device.supportsSource(InputDevice.SOURCE_JOYSTICK)) {
-                return device;
+                if (count < found.length) found[count++] = id;
             }
         }
-        return null;
+        return java.util.Arrays.copyOf(found, count);
     }
 
     private String nativeLibraryDirectory() {
@@ -252,7 +291,9 @@ public class TandemActivity extends NativeActivity {
 
     private static native void nativeGamepadChanged(int deviceId);
     private static native void nativeGamepadPresence(boolean connected);
-    private static native long nativeMotorTime();
+    private static native long nativeMotorTime(int port);
+    private static native void nativeGamepads(int[] ids);
+    private static native int nativePlayer(int port);
     private static native String nativeLanState();
     private static native void nativeVibrationLog(String line);
 

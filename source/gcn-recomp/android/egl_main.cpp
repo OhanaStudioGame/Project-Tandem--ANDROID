@@ -1131,8 +1131,8 @@ Java_com_ethannicholas_mkdd_TandemActivity_nativeGamepadPresence(JNIEnv*, jclass
 }
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_com_ethannicholas_mkdd_TandemActivity_nativeMotorTime(JNIEnv*, jclass) {
-    return pad_motor_time();
+Java_com_ethannicholas_mkdd_TandemActivity_nativeMotorTime(JNIEnv*, jclass, jint port) {
+    return port >= 0 && port < 4 ? pad_motor_time(port) : 0;
 }
 
 extern "C" JNIEXPORT jstring JNICALL
@@ -1301,8 +1301,13 @@ void android_main(android_app* app) {
         update_touch_visibility();
         PadState pad = touch_pad();
         update_item_button();
-        if (!game_paused) android_gamepad_merge(pad);
+        if (!game_paused) android_gamepad_merge(0, pad);
         pad_set_state(0, pad);
+        for (int port = 1; port < 4; ++port) {
+            PadState other;
+            android_gamepad_merge(port, other);
+            pad_set_state(port, other);
+        }
         if (game_paused) {
             // The guest threads keep their timing state while backgrounded.  Drain
             // batches produced during that interval instead of replaying stale or

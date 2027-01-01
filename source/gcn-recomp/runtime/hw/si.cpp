@@ -36,28 +36,27 @@ static uint32_t g_outbuf[4], g_poll, g_comcsr, g_sisr, g_exilk;
 static uint8_t g_iobuf[128];
 static bool g_busy;
 static std::mutex g_motor_mutex;
-static int64_t g_motor_since, g_motor_total;
+static int64_t g_motor_since[4], g_motor_total[4];
 static int64_t motor_clock() {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 static void motor_store(int chan, uint32_t v) {
     g_motor_output[chan].store(v);
-    if (chan != 0) return;
-    const bool on = pad_motor(0);
+    const bool on = pad_motor(chan);
     std::lock_guard<std::mutex> lock(g_motor_mutex);
-    if (on == (g_motor_since != 0)) return;
+    if (on == (g_motor_since[chan] != 0)) return;
     const int64_t now = motor_clock();
     if (on) {
-        g_motor_since = now;
+        g_motor_since[chan] = now;
     } else {
-        g_motor_total += now - g_motor_since;
-        g_motor_since = 0;
+        g_motor_total[chan] += now - g_motor_since[chan];
+        g_motor_since[chan] = 0;
     }
 }
-int64_t pad_motor_time() {
+int64_t pad_motor_time(int chan) {
     std::lock_guard<std::mutex> lock(g_motor_mutex);
-    return g_motor_total + (g_motor_since ? motor_clock() - g_motor_since : 0);
+    return g_motor_total[chan] + (g_motor_since[chan] ? motor_clock() - g_motor_since[chan] : 0);
 }
 void pad_publish_motors() {for(unsigned i=0;i<4;++i)motor_store(i,g_outbuf[i]);}
 

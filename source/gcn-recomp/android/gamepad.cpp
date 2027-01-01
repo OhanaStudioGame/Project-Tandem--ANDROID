@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <iterator>
 #include <map>
 #include <mutex>
@@ -23,8 +24,30 @@ struct Controller {
 std::mutex controllers_mutex;
 std::map<int, Controller> controllers;
 int active_device = -1;
+// The device playing on each port, -1 for none. Players keep their port while they stay connected; until player 1
+// has pressed something, whoever presses first takes the first port. In the game between phones every
+// controller plays this phone's only player.
+struct Port { int device = -1; bool used = false; };
+std::array<Port, 4> ports;
 bool item_pressed = false;
 bool item_shoulder = false;
+
+int port_of(int device) {
+    for (size_t i = 0; i < ports.size(); ++i) if (ports[i].device == device) return int(i);
+    return -1;
+}
+
+void used(int device) {
+    active_device = device;
+    const int port = port_of(device);
+    if (port < 0) return;
+    if (port > 0 && !ports[port].used && !ports[0].used) {
+        std::swap(ports[0], ports[port]);
+        ports[0].used = true;
+        return;
+    }
+    ports[port].used = true;
+}
 
 constexpr std::array<int, 12> axes = {
     AMOTION_EVENT_AXIS_X, AMOTION_EVENT_AXIS_Y, AMOTION_EVENT_AXIS_Z,
@@ -114,6 +137,30 @@ Java_com_ethannicholas_mkdd_TandemActivity_nativeGamepadChanged(JNIEnv*, jclass,
     if (active_device == id) active_device = -1;
 }
 
+extern "C" JNIEXPORT void JNICALL
+Java_com_ethannicholas_mkdd_TandemActivity_nativeGamepads(JNIEnv* env, jclass, jintArray list) {
+    std::array<jint, 16> ids{};
+    const int count = std::min<int>(env->GetArrayLength(list), ids.size());
+    env->GetIntArrayRegion(list, 0, count, ids.data());
+    const char* lan = getenv("OHANA_LAN");
+    const bool alone = lan && *lan == '1';
+    std::lock_guard<std::mutex> lock(controllers_mutex);
+    for (Port& port : ports)
+        if (alone || std::find(ids.begin(), ids.begin() + count, port.device) == ids.begin() + count) port = {};
+    if (alone) return;
+    for (int i = 0; i < count; ++i) {
+        if (port_of(ids[i]) >= 0) continue;
+        for (Port& port : ports)
+            if (port.device < 0) { port = {ids[i], false}; break; }
+    }
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_ethannicholas_mkdd_TandemActivity_nativePlayer(JNIEnv*, jclass, jint port) {
+    std::lock_guard<std::mutex> lock(controllers_mutex);
+    return port >= 0 && port < jint(ports.size()) ? ports[port].device : -1;
+}
+
 bool android_gamepad_take_item() {
     std::lock_guard<std::mutex> lock(controllers_mutex);
     const bool taken = item_pressed;
@@ -148,10 +195,10 @@ bool android_gamepad_event(ANativeActivity* activity, const AInputEvent* event) 
         if ((code == AKEYCODE_BUTTON_L1 || code == AKEYCODE_BUTTON_5) &&
             AKeyEvent_getAction(event) == AKEY_EVENT_ACTION_DOWN) {
             std::lock_guard<std::mutex> lock(controllers_mutex);
-            if (item_shoulder) {
+            if (item_shoulder && port_of(id) <= 0) {
                 if (AKeyEvent_getRepeatCount(event) == 0) {
                     item_pressed = true;
-                    active_device = id;
+                    used(id);
                 }
                 return true;
             }
@@ -162,7 +209,7 @@ bool android_gamepad_event(ANativeActivity* activity, const AInputEvent* event) 
             auto& pad = controllers[id];
             if (AKeyEvent_getAction(event) == AKEY_EVENT_ACTION_DOWN) {
                 pad.keys |= uint32_t{1} << i;
-                if (AKeyEvent_getRepeatCount(event) == 0) active_device = id;
+                if (AKeyEvent_getRepeatCount(event) == 0) used(id);
             } else if (AKeyEvent_getAction(event) == AKEY_EVENT_ACTION_UP) {
                 pad.keys &= ~(uint32_t{1} << i);
             }
@@ -200,16 +247,12 @@ bool android_gamepad_event(ANativeActivity* activity, const AInputEvent* event) 
     }
     if (p.buttons || p.trig_l > 32 || p.trig_r > 32 ||
         std::abs(int(p.stick_x) - 128) > 24 || std::abs(int(p.stick_y) - 128) > 24 ||
-        std::abs(int(p.cstick_x) - 128) > 24 || std::abs(int(p.cstick_y) - 128) > 24 ||
-        active_device == -1) active_device = id;
+        std::abs(int(p.cstick_x) - 128) > 24 || std::abs(int(p.cstick_y) - 128) > 24) used(id);
+    else if (active_device == -1) active_device = id;
     return true;
 }
 
-void android_gamepad_merge(PadState& pad) {
-    std::lock_guard<std::mutex> lock(controllers_mutex);
-    auto it = controllers.find(active_device);
-    if (it == controllers.end()) return;
-    const Controller& controller = it->second;
+static void merge_controller(const Controller& controller, PadState& pad) {
     const PadState& p = controller.motion;
     pad.buttons |= p.buttons;
     for (size_t i = 0; i < std::size(buttons); ++i)
@@ -227,4 +270,13 @@ void android_gamepad_merge(PadState& pad) {
     pad.cstick_y = p.cstick_y;
     pad.trig_l = std::max(pad.trig_l, p.trig_l);
     pad.trig_r = std::max(pad.trig_r, p.trig_r);
+}
+
+void android_gamepad_merge(int port, PadState& pad) {
+    std::lock_guard<std::mutex> lock(controllers_mutex);
+    const int device = ports[port].device;
+    if (port > 0) pad.connected = device >= 0;
+    if (auto it = controllers.find(device); device >= 0 && it != controllers.end()) merge_controller(it->second, pad);
+    if (port != 0 || port_of(active_device) >= 0) return;
+    if (auto it = controllers.find(active_device); it != controllers.end()) merge_controller(it->second, pad);
 }

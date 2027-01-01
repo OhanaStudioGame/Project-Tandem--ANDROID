@@ -6,7 +6,9 @@
 #include "hw/pad.h"
 
 bool android_gamepad_event(ANativeActivity* activity, const AInputEvent* event);
-void android_gamepad_merge(PadState& pad);
+// Adds the controller playing on a port (0-3). Ports 1-3 are connected only while one plays there; port 0 also
+// takes everything that has no port of its own.
+void android_gamepad_merge(int port, PadState& pad);
 void android_gamepad_clear();
 bool android_gamepad_take_item();
 void android_gamepad_item_shoulder(bool enabled);
